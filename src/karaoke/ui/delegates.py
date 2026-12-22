@@ -58,30 +58,35 @@ class _Base(QStyledItemDelegate):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.theme: Theme = get(DEFAULT)
+        self.simple = False
 
 
 class SongDelegate(_Base):
     """Un brano nelle grafiche di looks.py."""
+    busy = False  # vista semplice: c'è già una canzone, quindi il tasto mette in coda
 
     def sizeHint(self, option, index) -> QSize:
-        min_w, h = ROWS.get(self.theme.look, (240, 41))[:2]
-        w = option.widget.viewport().width() - 16 if option.widget is not None else 250  # Qt tiene posto per la barra
+        min_w, h = ROWS.get("simple" if self.simple else self.theme.look, (240, 41))[:2]
+        w = option.widget.viewport().width() - (0 if self.simple else 16) if option.widget is not None else 250  # Qt tiene posto per la barra
         return QSize(w // max(1, w // min_w) if min_w else w, h)
 
     def paint(self, p: QPainter, opt, index) -> None:
-        t = self.theme
-        if t.look not in ROWS:
+        t, look = self.theme, "simple" if self.simple else self.theme.look
+        if look not in ROWS:
             return
         p.save()
         fav, artist, title, kind, code = parse_song(index)
         n, letter = index.row(), ""
-        if t.look == "book":
+        if self.simple and self.parent().wordless(index.data(Qt.UserRole)):
+            artist = f"{artist} · {tr('senza parole')}" if artist else tr("senza parole")
+        if look == "book":
             letter = initial(title)
             if n and initial(parse_song(index.siblingAtRow(n - 1))[2]) == letter:
                 letter = ""
-        ROWS[t.look][2](p, QRectF(opt.rect), t, Row(
+        ROWS[look][2](p, QRectF(opt.rect), t, Row(
             index.data(CODE_ROLE) or 0, n, fav, artist, title, kind, code, bool(opt.state & QStyle.State_Selected),
-            bool(opt.state & QStyle.State_MouseOver), load_art(index.data(COVER_ROLE)) if t.look == "tape" else None, letter))
+            bool(opt.state & QStyle.State_MouseOver), load_art(index.data(COVER_ROLE)) if look == "tape" else None, letter,
+            tr("Metti in coda") if self.busy else tr("Canta")))
         p.restore()
 
 
@@ -90,10 +95,15 @@ class QueueDelegate(_Base):
     tools = 142  # posto per i tasti sulla riga scelta: lo aggiorna queue_panel.py, le scritte cambiano con la lingua
 
     def sizeHint(self, option, index) -> QSize:
-        return QSize(100, self.H.get(self.theme.look, 58))
+        return QSize(100, 60 if self.simple else self.H.get(self.theme.look, 58))
 
     def paint(self, p: QPainter, opt, index) -> None:
         p.save()
+        if self.simple:
+            self._simple(p, QRectF(opt.rect), bool(opt.state & QStyle.State_Selected), bool(opt.state & QStyle.State_MouseOver),
+                         index.data(Qt.DisplayRole) or "")
+            p.restore()
+            return
         t, q = self.theme, QUEUES[self.theme.look]
         text = index.data(Qt.DisplayRole) or ""
         m = _QUEUE.match(text)
@@ -133,6 +143,30 @@ class QueueDelegate(_Base):
         p.setFont(text_font(13, t=t))
         line(p, QRectF(x, r.top() + 30, right - x, 22), label if singer else artist)
         p.restore()
+
+    def _simple(self, p: QPainter, r: QRectF, sel: bool, hover: bool, text: str) -> None:
+        """Vista semplice: prima la canzone, sotto chi la canta (se si sa) e l'artista."""
+        t, m = self.theme, _QUEUE.match(text)
+        n, who, label = m.group(1, 2, 3) if m else ("", "—", text)
+        artist, _, title = label.partition(" - ")
+        if not title:
+            artist, title = "", label
+        q, shade = QUEUES[t.look], QColor(t.on_panel)
+        for on, alpha, area in ((sel, 45, r), (hover and not sel, 22, r), (True, 70, QRectF(r.left(), r.bottom() - 1, r.width(), 1))):
+            if on:
+                shade.setAlpha(alpha)
+                p.fillRect(area, shade)
+        if sel and q.sel:  # i tasti sulla riga scelta hanno i colori fatti per questo fondo
+            p.fillRect(r, QColor(q.sel))
+        ink = QColor(q.sel_ink if sel and q.sel else t.on_panel)
+        p.setPen(ink)
+        p.setFont(title_font(17, t))
+        p.drawText(QRectF(r.left() + 4, r.top(), 28, r.height()), Qt.AlignLeft | Qt.AlignVCenter, n)
+        x, right = r.left() + 34, r.right() - (self.tools if sel else 6)
+        p.setFont(fitted(title, 17, right - x, t, low=15))
+        line(p, QRectF(x, r.top() + 7, right - x, 25), title)
+        p.setFont(text_font(14, t=t))
+        line(p, QRectF(x, r.top() + 32, right - x, 20), " · ".join(y for y in (who if who != "—" else "", artist) if y))
 
     def _on_the_wire(self, p: QPainter, r: QRectF, sel: bool, hover: bool, big: str, small: str, tone: int) -> None:
         """Juke-box: chi aspetta è una spira del filo del microfono (il filo dritto lo disegna il pannello)."""

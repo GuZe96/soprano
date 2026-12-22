@@ -3,14 +3,15 @@ from __future__ import annotations
 
 from typing import Callable
 
-from PySide6.QtCore import QModelIndex, QPoint, QRect, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QModelIndex, QPoint, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QRegion
-from PySide6.QtWidgets import QAbstractItemView, QListView, QListWidget
+from PySide6.QtWidgets import QAbstractItemView, QApplication, QListView, QListWidget
 
 from karaoke.i18n import tr
 from karaoke.library.db import artist_key
 from karaoke.ui.delegates import SongDelegate, parse_song
 from karaoke.ui.icons import draw_star
+from karaoke.ui.looks import sing_rect
 from karaoke.ui.theme import DEFAULT, Theme, fitted, get, title_font
 
 MARGIN, GAP, MIN_W, H, BAND = 16, 8, 226, 82, 20  # bordo, distanza, larghezza minima, altezza, riga dell'artista
@@ -20,6 +21,7 @@ TAB = 39  # il codice
 class SongList(QListWidget):
     """Una riga del modello per brano, sempre: cambia solo come si disegnano."""
     more_of = Signal(str)  # «un'altra di …?»: l'artista
+    sing = Signal()  # vista semplice: il tasto sulla riga, che è già quella scelta
 
     def __init__(self, wordless: Callable[[int], bool] = lambda _sid: False):
         """wordless: il brano (id) è solo audio e non ha un testo da mostrare."""
@@ -31,6 +33,7 @@ class SongList(QListWidget):
         self._at: list[tuple[int, int]] = []  # riga -> (etichetta, metà)
         self._over: tuple[int, int] | None = None
         self._hint = ""  # da vuoto
+        self._pressed = -1  # vista semplice: la riga del tasto premuto
         self.delegate = SongDelegate(self)
         self.setItemDelegate(self.delegate)
         self.setViewMode(QListView.IconMode)
@@ -43,13 +46,28 @@ class SongList(QListWidget):
 
     @property
     def strips(self) -> bool:
-        return self.theme.look == "juke"
+        return self.theme.look == "juke" and not self.simple
+
+    @property
+    def simple(self) -> bool:
+        return self.delegate.simple
 
     def set_theme(self, t: Theme) -> None:
         self.theme = self.delegate.theme = t
+        name = "sheet" if self.simple else "tiles"
+        if name != self.objectName():  # un foglio solo, senza la vetrina intorno
+            self.setObjectName(name)
+            self.style().unpolish(self)
+            self.style().polish(self)
+            QApplication.sendEvent(self, QEvent(QEvent.StyleChange))  # senza, il margine resta quello di prima
         self.scheduleDelayedItemsLayout()
         self.updateGeometries()
         self.viewport().update()
+
+    def set_busy(self, on: bool) -> None:
+        if on != self.delegate.busy:
+            self.delegate.busy = on
+            self.viewport().update()
 
     def arrange(self, artists: list[str]) -> None:
         """Da chiamare dopo aver riempito l'elenco: due brani di fila dello stesso artista stanno sulla stessa etichetta."""
@@ -171,8 +189,23 @@ class SongList(QListWidget):
             return parse_song(self.model().index(self._strips[hit[0]][0], 0))[1]
         return ""
 
+    def _button_at(self, ev) -> int:
+        """Vista semplice: la riga di cui il mouse è sul tasto, o -1."""
+        index = self.indexAt(ev.position().toPoint()) if self.simple else QModelIndex()
+        return index.row() if index.isValid() and sing_rect(QRectF(self.visualRect(index))).contains(ev.position()) else -1
+
+    def mousePressEvent(self, ev) -> None:
+        super().mousePressEvent(ev)
+        self._pressed = self._button_at(ev) if ev.button() == Qt.LeftButton else -1
+
+    def mouseDoubleClickEvent(self, ev) -> None:
+        if self._button_at(ev) < 0:  # sul tasto il primo clic ha già fatto tutto
+            super().mouseDoubleClickEvent(ev)
+
     def mouseMoveEvent(self, ev) -> None:
         super().mouseMoveEvent(ev)
+        if self.simple:
+            self.viewport().setCursor(Qt.PointingHandCursor if self._button_at(ev) >= 0 else Qt.ArrowCursor)
         if self.strips:
             over = self._hit(ev.position().toPoint())
             if over != self._over:
@@ -187,6 +220,9 @@ class SongList(QListWidget):
 
     def mouseReleaseEvent(self, ev) -> None:
         super().mouseReleaseEvent(ev)
+        pressed, self._pressed = self._pressed, -1
+        if pressed >= 0 and pressed == self._button_at(ev):
+            self.sing.emit()
         if ev.button() == Qt.LeftButton and (artist := self._missing(ev.position().toPoint())):
             self.more_of.emit(artist)
 
@@ -196,7 +232,7 @@ class SongList(QListWidget):
             super().paintEvent(ev)
         t, p = self.theme, QPainter(self.viewport())  # uno solo: due insieme sullo stesso widget fanno chiudere l'app
         if not self.count():
-            p.setPen(QColor({"book": t.ink, "post": t.on_cab}.get(t.look, "#ffffff")))
+            p.setPen(QColor(t.ink if self.simple else {"book": t.ink, "post": t.on_cab}.get(t.look, "#ffffff")))
             p.setFont(title_font(20, t))
             p.drawText(self.viewport().rect().adjusted(40, 0, -40, 0), Qt.AlignCenter | Qt.TextWordWrap, self._hint)
         if not self.strips:

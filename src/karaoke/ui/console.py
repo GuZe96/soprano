@@ -56,6 +56,8 @@ from karaoke.ui.lyrics_view import CASES, Call, Label
 FILTER = "*.mp4 *.mkv *.webm *.mp3 *.m4a *.flac *.wav"
 IMPORT_FILTER = "*.mp4 *.mkv *.webm *.mp3 *.m4a *.flac *.wav *.lrc *.cdg *.zip"
 HINT = "Doppio clic: in coda  ·  clic destro: altre azioni  ·  trascina qui i file"
+SIMPLE_HINT = "Non trovi una canzone? Scrivi il titolo in alto: si può cercare su YouTube."
+VIEWS = ("Completa", "Semplice")
 MIC_NAMES = ("Microfono 1", "Microfono 2", "Microfono 3", "Microfono 4")
 KIND_TAG = {"cdg": "CDG", "video": "video", "audio": "LRC"}
 CALL_MS = 12000  # «Tocca a …»: quanto si aspetta chi deve arrivare al microfono
@@ -282,7 +284,8 @@ class Console(QMainWindow):
         mid.addLayout(times)
         mid.addWidget(self.pos_slider)
         self.mixer_btn = QPushButton(tr("Mixer"))
-        self.mixer_btn.setToolTip(tr("Microfoni, musica, eco, tono e ritardo del testo"))
+        for b in (self.mixer_btn, self.mics_btn):
+            b.setToolTip(tr("Microfoni, musica, eco, tono e ritardo del testo"))
         self.show_btn = QPushButton()
         self.bar_volumes = VolumeControls(self.base_vol, settings.mic_volume, settings.mic_muted)
         self.mic_vol, self.mic_mute = self.bar_volumes.mic, self.bar_volumes.mute
@@ -293,6 +296,7 @@ class Console(QMainWindow):
         lay.addWidget(bar)
 
         self._fill_devices(enable_audio_devices)
+        self._apply_view()
         self.set_theme(self.settings.theme)
         self._apply_background()
         self._apply_karaoke_look()
@@ -360,9 +364,10 @@ class Console(QMainWindow):
         self.add_menu.addSeparator()
         self.booklet_act = self.add_menu.addAction(tr("Libretto da stampare…"))
         self.add_btn, self.settings_btn = self._flat(tr("Aggiungi brani")), self._flat(tr("Impostazioni"))
+        self.mics_btn = self._flat(tr("Microfoni"))  # vista semplice: apre il mixer, che in basso non c'è
         self.add_btn.clicked.connect(lambda: self.add_menu.popup(self.add_btn.mapToGlobal(self.add_btn.rect().bottomLeft())))
-        row.addWidget(self.add_btn)
-        row.addWidget(self.settings_btn)
+        for b in (self.add_btn, self.mics_btn, self.settings_btn):
+            row.addWidget(b)
         v.addLayout(row)
 
         self.pages = QStackedWidget()
@@ -431,6 +436,11 @@ class Console(QMainWindow):
         # aspetto
         look = QWidget()
         lf = QFormLayout(look)
+        self.view_box = QComboBox()
+        for name in VIEWS:
+            self.view_box.addItem(tr(name))
+        self.view_box.setCurrentIndex(int(s.simple_view))
+        lf.addRow(tr("Finestra principale"), self.view_box)
         self.looks = QListWidget()  # un clic o le frecce: si vede subito
         self.looks.setObjectName("looks")
         self.looks.setAccessibleName(tr("Grafica"))
@@ -575,9 +585,11 @@ class Console(QMainWindow):
         QApplication.instance().screenRemoved.connect(self._fill_screens)
         self.folder_btn.clicked.connect(self.choose_folder)
         self.settings_btn.clicked.connect(self.settings_dialog.show)
-        self.mixer_btn.clicked.connect(self.show_mixer)
+        for b in (self.mixer_btn, self.mics_btn):
+            b.clicked.connect(self.show_mixer)
         self.update_btn.clicked.connect(self.ask_restart)
         self.looks.currentItemChanged.connect(lambda it, _old: it and self.set_theme(it.data(Qt.UserRole)))
+        self.view_box.currentIndexChanged.connect(self._view_changed)
         self.lang_box.currentIndexChanged.connect(lambda _i: self.set_language(self.lang_box.currentData()))
         self.phone_btn.clicked.connect(self.show_guest_dialog)
         self.duet_box.toggled.connect(self._karaoke_look_changed)
@@ -624,7 +636,8 @@ class Console(QMainWindow):
         self.downloads.back.connect(lambda: self.pages.setCurrentIndex(0))
         self.manager.changed.connect(self._label_filters)
         self.booklet_act.triggered.connect(self.print_booklet)
-        self.song_list.itemActivated.connect(lambda _i: self.enqueue_selected())
+        self.song_list.itemActivated.connect(lambda _i: self.choose_selected())
+        self.song_list.sing.connect(self.choose_selected)
         self.covers_btn.triggered.connect(self.fetch_missing_covers)
         self.lyrics_btn_all.triggered.connect(self.fetch_missing_lyrics)
         self.sync_all_btn.triggered.connect(self.sync_all)
@@ -664,7 +677,7 @@ class Console(QMainWindow):
         self.who.refresh()
         self._label_filters()
         self._label_images()
-        self._label_tv(self.karaoke.isVisible())
+        self._apply_view()
         if not self.update_btn.isHidden():
             self.update_btn.setText(tr("Aggiorna alla versione {}", self._update_version))
         self.downloads.refresh()
@@ -695,7 +708,7 @@ class Console(QMainWindow):
         updater.start()
 
     def _update_progress(self, version: str, percent: int) -> None:
-        self.hint.setText(tr("Scarico la versione {}: {}%", version, percent) if percent >= 0 else tr(HINT))
+        self.hint.setText(tr("Scarico la versione {}: {}%", version, percent) if percent >= 0 else self._hint())
 
     def _update_ready(self, version: str) -> None:
         self._update = self._update_version = version
@@ -799,7 +812,10 @@ class Console(QMainWindow):
 
     def _label_tv(self, on: bool) -> None:
         self.show_btn.setChecked(on)
-        self.show_btn.setText(tr("TV accesa") if on else tr("TV spenta"))
+        if self.settings.simple_view:  # quello che fa il tasto, non com'è la TV adesso
+            self.show_btn.setText(tr("Togli dalla TV") if on else tr("Mostra in TV"))
+        else:
+            self.show_btn.setText(tr("TV accesa") if on else tr("TV spenta"))
 
     @staticmethod
     def _label(song: Song) -> Label:
@@ -818,7 +834,17 @@ class Console(QMainWindow):
         else:
             item = next(iter(queue), None)
             caption = tr("Il prossimo") if item else tr("Microfono libero")
-        if item and item.singer:
+        busy = bool(playing or self._pending or queue)
+        self.song_list.set_busy(busy)
+        self.skip_btn.setVisible(busy or not self.settings.simple_view)
+        if self.settings.simple_view:
+            if self._now_item or self._pending or self.now:
+                caption = tr("Canta {}", item.singer) if item and item.singer else tr("Adesso") if playing else tr("Tra poco")
+            else:
+                caption = tr("La prossima") if item else ""
+            self.now_card.set_content(caption, *((item.song.title, item.song.artist) if item else (self.now, "") if self.now else
+                                                 (tr("Scegli una canzone"), tr("e premi Canta"))))
+        elif item and item.singer:
             self.now_card.set_content(caption, item.singer, item.song.label)
         elif item:
             self.now_card.set_content(caption, item.song.title, item.song.artist)
@@ -894,6 +920,28 @@ class Console(QMainWindow):
         if self._config_path is not None:
             self.settings.save(self._config_path)
 
+    def _hint(self) -> str:
+        return tr(SIMPLE_HINT if self.settings.simple_view else HINT)
+
+    def _apply_view(self) -> None:
+        """Vista completa o semplice. Poi va chiamata set_theme, che ridisegna tutto."""
+        simple = self.settings.simple_view
+        self.song_list.delegate.simple = self.panel.simple = simple
+        self.bar_volumes.set_simple(simple)
+        self.mics_btn.setVisible(simple)
+        self.mixer_btn.setVisible(not simple)
+        for act in (*self.add_menu.actions()[3:], self.more_act, self.timing_btn, self.no_lyrics_btn, self.cover_btn):
+            act.setVisible(not simple)
+        self.search.setPlaceholderText(tr("Cerca una canzone") if simple else tr("Titolo, artista, codice o link di YouTube"))
+        self.hint.setText(self._hint())
+        self.song_list.viewport().update()  # i tasti sulle righe sono disegnati: con un'altra lingua vanno rifatti
+        self._label_tv(self.karaoke.isVisible())
+
+    def _view_changed(self, index: int) -> None:
+        self.settings.simple_view = bool(index)
+        self._apply_view()
+        self.set_theme(self.settings.theme)
+
     def set_theme(self, name: str) -> None:
         t = themes.get(name)
         self.settings.theme = t.name
@@ -902,7 +950,7 @@ class Console(QMainWindow):
             w.set_theme(t)
         self.bar_volumes.set_icon_color(t.on_bar)
         self.pos_slider.set_colors(t.on_bar, "#7d7a74", t.side if t.look == "juke" else t.accent)
-        self.list_title.setVisible(t.look == "tele")
+        self.list_title.setVisible(t.look == "tele" and not self.settings.simple_view)
         self.refresh_library()  # il Librone ha un altro ordine
         self._running = None  # l'icona di Canta cambia colore
         self._update_now()
@@ -927,7 +975,7 @@ class Console(QMainWindow):
             self.search_online(text)
         elif text and self.song_list.count() == 1:  # un solo risultato, anche dal codice di un'etichetta
             self.song_list.setCurrentRow(0)
-            self.enqueue_selected()
+            self.choose_selected()
             self.search.clear()
         elif text and not self.song_list.count():
             self.search_online(text)
@@ -1081,7 +1129,7 @@ class Console(QMainWindow):
         self.f_all.setText(tr("Tutte {}", len(songs)))
         self.f_fav.setText(tr("Preferite {}", sum(s.favorite for s in songs)))
         self.f_new.setText(tr("Nuove {}", recent))
-        self.f_new.setVisible(0 < recent < len(songs))
+        self.f_new.setVisible(0 < recent < len(songs) and not self.settings.simple_view)
         if self.f_new.isHidden() and self.f_new.isChecked():
             self.f_all.setChecked(True)
         coming = sum(w.status in (QUEUED, RUNNING) for w in self.library.wish_list())
@@ -1101,8 +1149,9 @@ class Console(QMainWindow):
         songs = self.library.search(self.search.text(), favorites_only=self.f_fav.isChecked())
         if self.f_new.isChecked():
             songs = sorted(filter(self._is_new, songs), key=lambda s: -s.added)
-        book = themes.get(self.settings.theme).look == "book"
-        if book:  # per titolo, come nei libroni dei locali
+        simple = self.settings.simple_view
+        book = themes.get(self.settings.theme).look == "book" and not simple
+        if book or simple:  # per titolo, come nei libroni dei locali
             songs.sort(key=lambda s: (initial(s.title), norm(s.title)))
         elif not self.f_new.isChecked():  # i codici di fila anche sulla stessa etichetta
             songs.sort(key=lambda s: (artist_key(s.artist), s.code))
@@ -1140,7 +1189,7 @@ class Console(QMainWindow):
     def _song_chosen(self) -> None:
         if not self._refreshing_songs:
             s = self.selected_song()
-            self.who.set_song(s.title if s else "")
+            self.who.set_song(s.title if s and not self.settings.simple_view else "")
 
     def toggle_favorite(self) -> None:
         s = self.selected_song()
@@ -1361,7 +1410,7 @@ class Console(QMainWindow):
         self.queue_list.doItemsLayout()
         bar.setValue(stay)
         self._refreshing_queue = False
-        self.panel.place_tools()
+        self.panel.refresh()
 
     def _remember(self, singer: str) -> None:
         """I nomi di stasera sotto i brani. Quelli in vista non si spostano: si sta per cliccarli."""
@@ -1391,6 +1440,13 @@ class Console(QMainWindow):
         self.refresh_queue()
         self.song_list.clearSelection()  # fatto: «chi la canta?» se ne va
         self.say(tr("In coda: {}", s.label))
+
+    def choose_selected(self) -> None:
+        """Doppio clic, Invio o il tasto sulla riga. Nella vista semplice, se non c'è altro, la canzone parte subito."""
+        free = self.settings.simple_view and self.karaoke.kind is None and self._pending is None and not self.library.queue_list()
+        self.enqueue_selected()
+        if free and self.play_next():
+            self._start_pending()
 
     def enqueue_for(self, singer: str) -> None:
         self.enqueue_selected(singer)

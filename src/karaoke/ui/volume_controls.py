@@ -46,6 +46,16 @@ class VolumeControls(QWidget):
         self.mute.setChecked(muted)
         grid.addWidget(self.mute, 0, 2, 2, 1)
         self._draw_mute()
+        self.simple = False
+        self.mute.toggled.connect(self._show_mute)
+
+    def set_simple(self, on: bool) -> None:
+        self.simple = on
+        self._show_mute()
+
+    def _show_mute(self, *_) -> None:
+        """Nella vista semplice il muto si vede solo se è acceso: altrimenti nessuno capirebbe perché il microfono tace."""
+        self.mute.setVisible(not self.simple or self.mute.isChecked())
 
     def set_icon_color(self, color: str) -> None:
         self._color = color

@@ -59,6 +59,7 @@ class Settings:
     reverb: int = 25
     mic_muted: bool = False
     theme: str = "Rosso"
+    simple_view: bool = False  # finestra principale con meno cose: un elenco, un tasto per canzone, la coda
     language: str = ""  # "it", "en" o vuoto = lingua di Windows
     background: str = ""  # immagine di sfondo della console (vuoto = nessuna)
     background_opacity: int = 60  # 0-100: quanto si vede l'immagine

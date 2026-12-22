@@ -6,7 +6,7 @@ from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QStyle, QWidget
 
 from karaoke.ui.branding import draw_mic
-from karaoke.ui.looks import line, paint_now
+from karaoke.ui.looks import line, paint_now, wrapped
 from karaoke.ui.theme import DEFAULT, Theme, fitted, get, text_font
 
 MIC_TAIL = (92, 262)  # da dove esce il filo, che continua nel pannello
@@ -20,6 +20,7 @@ class NowCard(QWidget):
         self.caption = self.singer = self.title = ""
         self._angle = 0.0
         self.scale = 1.0
+        self.simple = False
         self._timer = QTimer(self)
         self._timer.setInterval(40)
         self._timer.timeout.connect(self._turn)
@@ -27,7 +28,7 @@ class NowCard(QWidget):
 
     def set_theme(self, t: Theme) -> None:
         self.theme = t
-        self.setFixedHeight(int((292 if t.look == "juke" else 318) * self.scale))
+        self.setFixedHeight(154 if self.simple else int((292 if t.look == "juke" else 318) * self.scale))
         self.update()
 
     def set_small(self, small: bool) -> None:
@@ -43,7 +44,7 @@ class NowCard(QWidget):
 
     def set_active(self, on: bool) -> None:
         # con le animazioni spente in Windows le bobine restano ferme
-        on = on and self.theme.look == "tape" and self.style().styleHint(QStyle.SH_Widget_Animation_Duration, None, self) > 0
+        on = on and self.theme.look == "tape" and not self.simple and self.style().styleHint(QStyle.SH_Widget_Animation_Duration, None, self) > 0
         if on != self._timer.isActive():
             self._timer.start() if on else self._timer.stop()
 
@@ -54,6 +55,9 @@ class NowCard(QWidget):
     def paintEvent(self, _ev) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
+        if self.simple:
+            self._paint_simple(p)
+            return
         p.scale(self.scale, self.scale)
         w, t = self.width() / self.scale, self.theme
         if t.look != "juke":
@@ -72,3 +76,13 @@ class NowCard(QWidget):
         if song:
             p.setFont(text_font(17))
             line(p, QRectF(x, 167, 190, 24), artist)
+
+    def _paint_simple(self, p: QPainter) -> None:
+        t, w = self.theme, self.width() - 44
+        p.setPen(QColor(t.on_panel))
+        p.setFont(text_font(16, True, t))
+        line(p, QRectF(22, 18, w, 24), self.caption)
+        p.setFont(fitted(self.singer, 28, w * 1.7, t, low=22))
+        used = wrapped(p, QRectF(22, 46, w, 72), self.singer)  # una o due righe
+        p.setFont(text_font(17, t=t))
+        line(p, QRectF(22, 48 + used, w, 24), self.title)

@@ -90,7 +90,7 @@ class WhoBar(QWidget):
         self.plus_btn.setVisible(on and not typing)
         if self.property("on") != ("true" if on else "false"):
             self.setProperty("on", "true" if on else "false")
-            for w in (self, self.label):
+            for w in (self, self.label, self.hint):
                 w.style().unpolish(w)
                 w.style().polish(w)
         self._fit(on and not typing)

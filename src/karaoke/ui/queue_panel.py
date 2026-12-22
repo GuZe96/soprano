@@ -17,14 +17,14 @@ class QueuePanel(QWidget):
         super().__init__(parent)
         self.setObjectName("side")
         self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setFixedWidth(400)
         self.theme: Theme = get(DEFAULT)
+        self.simple = False
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 18)
         v.setSpacing(8)
         self.now_card = NowCard()
         v.addWidget(self.now_card)
-        self.pass_btn = QPushButton(tr("Passa il microfono"))
+        self.pass_btn = QPushButton()
         self.pass_btn.setToolTip(tr("Ferma la canzone e chiama il prossimo"))
         self.head = QLabel()
         self.head.setObjectName("heading")
@@ -36,7 +36,7 @@ class QueuePanel(QWidget):
         self.list.setAccessibleName(tr("In coda"))
         self.delegate = QueueDelegate(self)
         self.list.setItemDelegate(self.delegate)
-        self.phone_btn = QPushButton(tr("Mostra il QR in TV"))
+        self.phone_btn = QPushButton()
         self.phone_btn.setObjectName("dark")
         self.phone_btn.setToolTip(tr("Gli ospiti scelgono i brani dal telefono (QR)"))
         self._rows = []
@@ -63,14 +63,33 @@ class QueuePanel(QWidget):
 
     def set_theme(self, t: Theme) -> None:
         self.theme = self.delegate.theme = t
+        self.delegate.simple = self.now_card.simple = self.simple
+        self.setFixedWidth(360 if self.simple else 400)
         self.now_card.set_theme(t)
-        juke = t.look == "juke"
+        self.pass_btn.setText(tr("Prossima canzone") if self.simple else tr("Passa il microfono"))
+        self.phone_btn.setText(tr("Scegli dal telefono") if self.simple else tr("Mostra il QR in TV"))
+        for b in (self.tone_down, self.tone_up):
+            b.setVisible(not self.simple)
+        juke = self.wired
         self.head.setVisible(not juke)
-        self.head.setText(tr(t.after).upper() if t.look == "tele" else tr(t.after))
+        self.refresh()
         for row, w in zip(self._rows, (self.pass_btn, self.head, self.list, self.phone_btn)):
             row.setContentsMargins(0 if juke and w is self.list else 76 if juke else 22, 0, 0 if w is self.list and juke else 22, 0)
         self.list.scheduleDelayedItemsLayout()
         self.update()
+
+    @property
+    def wired(self) -> bool:
+        """La coda è appesa al filo del microfono."""
+        return self.theme.look == "juke" and not self.simple
+
+    def refresh(self) -> None:
+        """La coda è cambiata."""
+        after, n = tr(self.theme.after), self.list.count()
+        if self.simple:
+            after = tr("In coda {}", n) if n else tr("Nessuna canzone in coda")
+        self.head.setText(after.upper() if self.theme.look == "tele" else after)
+        self.place_tools()
 
     def resizeEvent(self, ev) -> None:
         super().resizeEvent(ev)
@@ -93,7 +112,7 @@ class QueuePanel(QWidget):
 
     def paintEvent(self, ev) -> None:
         super().paintEvent(ev)
-        if self.theme.look != "juke":
+        if not self.wired:
             return
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)

@@ -268,6 +268,16 @@ anche i download dal telefono. Provato con simulazioni e su 19 brani veri copiat
 - **Carattere**: Archivo (OFL), scaricato con il permesso dell'utente, al posto di Arial Black.
 - Un link incollato non faceva mai cercare il testo: ora decide il titolo del video (`NOT_ORIGINAL`).
 
+## Versione 1.6.0: vista semplice (22 dicembre 2026)
+
+Chi usa il programma ha trovato la finestra principale troppo confusa. L'utente ha chiesto una versione semplificata da scegliere al posto di quella attuale.
+
+- **Cosa confondeva**: due canzoni per etichetta su più colonne, i codici, «un'altra di…?», la domanda «chi la canta?» prima di poter fare altro, la coda sul
+  filo del microfono, «TV accesa» che dice com'è la TV e non cosa fa il tasto.
+- **Cosa fa la semplice**: una canzone per riga, in ordine di titolo, con un tasto. Se non canta nessuno «Canta» la fa partire senza conto alla rovescia, altrimenti
+  «Metti in coda». A destra la canzone di adesso e la coda. Il muto dei microfoni compare solo se è acceso. Mixer dietro «Microfoni», in alto.
+- Si sceglie in Impostazioni > Aspetto > Finestra principale. Vale con tutte le grafiche; di fabbrica resta quella completa.
+
 ## Ripartire da un clone (PC nuovo)
 
 ```powershell

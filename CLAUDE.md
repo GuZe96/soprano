@@ -63,6 +63,8 @@ Fino alla 1.0.0 si chiamava «Karaoke in famiglia»; il pacchetto Python si chia
   `mic_input_device` serve solo a convertire le impostazioni fino alla 1.2.2. Al primo avvio nessun microfono è scelto, e lo stesso cavo virtuale come
   ingresso e uscita è rifiutato (`devices.same_cable`): non togliere queste due difese. L'anti-ritorno spegne i fischi, non è un cancellatore d'eco:
   taglia subito, poi riapre se era una nota tenuta. Si prova con la stanza simulata di `tests/test_audio.py`, non con un tono fisso.
+- **Vista semplice** (`Settings.simple_view`, spenta di fabbrica): stesse parti della finestra, disegnate in modo uguale in tutte le grafiche; `Console._apply_view`
+  nasconde il resto. Chiesta perché quella completa confondeva: non aggiungerle altro. Un tasto nuovo nella finestra va provato in tutte e due.
 - **Grafiche**: juke-box (4 colori, predefinito), Musicassette, Televideo, Manifesti, Librone; si cambiano dal vivo in Impostazioni, salvate in `theme`. Colori e
   caratteri in `theme.THEMES`, QSS proprio in `theme.EXTRA`, disegni in `ui/looks.py`. Caratteri in `fonts/` (Archivo, VT323), copiati anche dallo spec.
 - **Codice brano** (`db.song_code`, colonna `code`, anche nel `meta.json`): non cambia mai, è stampato nel libretto (`ui/booklet.py`).

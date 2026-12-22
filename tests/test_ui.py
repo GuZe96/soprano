@@ -1163,6 +1163,68 @@ def test_song_downloaded_by_a_phone_goes_in_the_queue(qtbot, tmp_path):
     assert singers(c) == ["Teo"]
 
 
+def silent_songs(c, *titles) -> list[int]:
+    """Brani che si possono far partire col lettore finto."""
+    (c.library.root / "songs").mkdir(exist_ok=True)
+    for t in titles:
+        (c.library.root / "songs" / f"{t}.mp3").write_bytes(b"x")
+    ids = [c.library.add_song(t, "Mina", "audio", "songs", f"{t}.mp3") for t in titles]
+    c.refresh_library()
+    return ids
+
+
+def test_simple_view_sings_with_one_click(qtbot, tmp_path):
+    from PySide6.QtCore import QPoint, QRectF, Qt
+    from karaoke.ui.looks import sing_rect
+    c = make_console(qtbot, tmp_path)
+    c.interstitial_ms = 12000
+    silent_songs(c, "Volare", "Azzurro", "Che sarà")
+    c.resize(1180, 800)
+    c.show()
+    c.song_list.setCurrentRow(0)
+    edge = c.song_list.viewport().x()
+    c.view_box.setCurrentIndex(1)
+    assert c.settings.simple_view and Settings.load(c._config_path).simple_view
+    assert edge > 0 and c.song_list.viewport().x() == 0  # il foglio arriva fino al bordo
+    assert c.hint.palette().windowText().color().lightness() > 200  # si legge anche se prima c'era un brano scelto
+    qtbot.wait(30)
+    titles = [c.song_list.item(i).text() for i in range(3)]
+    assert ["Azzurro" in titles[0], "Che sarà" in titles[1], "Volare" in titles[2]] == [True] * 3  # per titolo
+    port = c.song_list.viewport()
+    button = lambda i: sing_rect(QRectF(c.song_list.visualItemRect(c.song_list.item(i)))).center().toPoint()
+    waiting = lambda: [q.song.title for q in c.library.queue_list()]
+    qtbot.mouseClick(port, Qt.LeftButton, pos=QPoint(60, button(0).y()))  # fuori dal tasto si sceglie e basta
+    assert c.selected_song().title == "Azzurro" and c._now_item is None and c.who.song == ""
+    qtbot.mouseClick(port, Qt.LeftButton, pos=button(0))
+    assert c._now_item.song.title == "Azzurro" and not waiting()  # parte subito, senza conto alla rovescia
+    double = lambda pos: (qtbot.mouseClick(port, Qt.LeftButton, pos=pos), qtbot.mouseDClick(port, Qt.LeftButton, pos=pos))  # come Windows
+    double(button(1))
+    assert waiting() == ["Che sarà"]  # una volta sola
+    double(QPoint(60, button(2).y()))
+    assert waiting() == ["Che sarà", "Volare"] and c._now_item.song.title == "Azzurro"
+    assert c.mixer_btn.isHidden() and not c.mics_btn.isHidden() and c.mic_mute.isHidden()
+    c.mic_mute.setChecked(True)
+    assert not c.mic_mute.isHidden()  # il muto acceso si deve vedere
+    for i in range(c.looks.count()):
+        c.looks.setCurrentRow(i)
+        assert not c.grab().isNull() and not c.song_list.strips
+    c.view_box.setCurrentIndex(0)
+    c.looks.setCurrentRow(0)
+    assert c.song_list.viewport().x() == edge and c.song_list.strips and not c.mixer_btn.isHidden() and c.mics_btn.isHidden() and not c.mic_mute.isHidden()
+
+
+def test_simple_view_with_a_queue_left_from_before(qtbot, tmp_path):
+    c = make_console(qtbot, tmp_path)
+    c.library.queue_add(silent_songs(c, "Volare", "Azzurro")[0], "Marta")
+    c.refresh_queue()
+    c.view_box.setCurrentIndex(1)
+    c.song_list.setCurrentRow(0)
+    c.choose_selected()  # c'è già chi aspetta: non gli si passa davanti
+    assert c._now_item is None and [q.song.title for q in c.library.queue_list()] == ["Volare", "Azzurro"]
+    c._update_now()
+    assert c.now_card.singer == "Volare" and not c.skip_btn.isHidden()
+
+
 def test_booklet_has_every_code(qtbot, tmp_path):
     from PySide6.QtPdf import QPdfDocument
     from karaoke.library.db import song_code

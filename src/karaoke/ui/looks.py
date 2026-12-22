@@ -33,6 +33,7 @@ class Row:
     hover: bool
     art: QPixmap | None = None
     letter: str = ""  # iniziale, solo sul primo brano di ogni lettera
+    button: str = ""  # vista semplice: cosa fa il tasto sulla riga
 
 
 def initial(title: str) -> str:
@@ -86,6 +87,43 @@ def _tape_row(p: QPainter, r: QRectF, t: Theme, s: Row) -> None:
         p.setPen(QPen(QColor(t.accent), 4))
         p.setBrush(Qt.NoBrush)
         p.drawRect(r)
+
+
+def tint(color: str, over: str, amount: float) -> QColor:
+    """Un po' di `color` sopra `over`."""
+    a, b = QColor(color), QColor(over)
+    return QColor(*(round(x * amount + y * (1 - amount)) for x, y in zip(a.getRgb()[:3], b.getRgb()[:3])))
+
+
+def sing_rect(r: QRectF) -> QRectF:
+    """Il tasto sulla riga nella vista semplice: sempre largo uguale, così non si sposta quando cambia scritta."""
+    return QRectF(r.right() - 24 - 150, r.center().y() - 19, 150, 38)
+
+
+def _simple_row(p: QPainter, r: QRectF, t: Theme, s: Row) -> None:
+    """Vista semplice, uguale in tutte le grafiche: titolo, artista e un tasto."""
+    on = s.sel or s.hover
+    p.fillRect(r, tint(t.ink, t.paper, 0.13 if s.sel else 0.06 if s.hover else 0))
+    p.fillRect(QRectF(r.left(), r.bottom() - 1, r.width(), 1), tint(t.ink, t.paper, 0.2))
+    b = sing_rect(r)
+    if on:
+        p.fillRect(b, QColor(t.accent))
+    else:
+        p.setPen(QPen(tint(t.ink, t.paper, 0.45), 2))
+        p.drawRect(b.adjusted(1, 1, -1, -1))
+    p.setPen(QColor(t.on_accent if on else t.ink))
+    p.setFont(fitted(s.button, 16, b.width() - 16, t))
+    p.drawText(b, Qt.AlignCenter, s.button)
+    x, right = r.left() + 24, b.left() - 18
+    if s.fav:
+        draw_star(p, x + 9, r.top() + 21, 9, QColor(t.cab if t.look == "book" else t.accent))  # il giallo sul bianco non si vede
+        x += 26
+    p.setPen(QColor(t.ink))
+    p.setFont(fitted(s.title, 20, right - x, t, low=16))
+    line(p, QRectF(x, r.top() + 7, right - x, 28), s.title)
+    p.setPen(QColor(t.muted))
+    p.setFont(text_font(15, t=t))
+    line(p, QRectF(r.left() + 24, r.top() + 34, right - r.left() - 24, 21), s.artist)
 
 
 def _tele_row(p: QPainter, r: QRectF, t: Theme, s: Row) -> None:
@@ -182,6 +220,7 @@ def _book_row(p: QPainter, r: QRectF, t: Theme, s: Row) -> None:
 
 
 ROWS = {  # larghezza minima (0 = tutta la riga), altezza, disegno
+    "simple": (0, 62, _simple_row),
     "tape": (330, 49, _tape_row),
     "tele": (0, 30, _tele_row),
     "post": (185, 188, _post_tile),
@@ -218,13 +257,15 @@ def paint_now(p: QPainter, w: float, h: float, t: Theme, caption: str, singer: s
     draw(p, w, h, t, caption, singer, title, angle)
 
 
-def _wrapped(p: QPainter, rect: QRectF, text: str) -> None:
-    """Su più righe se ci stanno, altrimenti una sola tagliata."""
+def wrapped(p: QPainter, rect: QRectF, text: str) -> int:
+    """Su più righe se ci stanno, altrimenti una sola tagliata. Ritorna l'altezza usata."""
     flags = Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap
-    if p.fontMetrics().boundingRect(rect.toRect(), flags, text).height() <= rect.height():
+    used = p.fontMetrics().boundingRect(rect.toRect(), flags, text).height()
+    if used <= rect.height():
         p.drawText(rect, flags, text)
-    else:
-        line(p, QRectF(rect.left(), rect.top(), rect.width(), p.fontMetrics().height()), text)
+        return used
+    line(p, QRectF(rect.left(), rect.top(), rect.width(), p.fontMetrics().height()), text)
+    return p.fontMetrics().height()
 
 
 def _tape_now(p, w, h, t, caption, singer, title, angle) -> None:
@@ -284,7 +325,7 @@ def _tele_now(p, w, h, t, caption, singer, title, _angle) -> None:
     line(p, QRectF(22, 62, tw, 110), singer)
     p.setPen(QColor(t.muted))
     p.setFont(text_font(20, t=t))
-    _wrapped(p, QRectF(22, 184, tw, 110), title)
+    wrapped(p, QRectF(22, 184, tw, 110), title)
 
 
 def _post_now(p, w, h, t, caption, singer, title, _angle) -> None:
@@ -298,7 +339,7 @@ def _post_now(p, w, h, t, caption, singer, title, _angle) -> None:
     p.fillRect(QRectF(22, 204, tw, 8), QColor(t.ink))
     artist, _, song = title.partition(" - ")
     p.setFont(title_font(22, t))
-    _wrapped(p, QRectF(22, 220, tw, 64), (song or title).upper())
+    wrapped(p, QRectF(22, 220, tw, 64), (song or title).upper())
     if song:
         p.setFont(text_font(14, True))
         line(p, QRectF(22, 286, tw, 22), artist.upper())
@@ -319,7 +360,7 @@ def _book_now(p, w, h, t, caption, singer, title, _angle) -> None:
     line(p, QRectF(x, slip.top() + 42, tw, 82), singer)
     p.setPen(QColor(t.on_accent))
     p.setFont(text_font(18, True, t))
-    _wrapped(p, QRectF(x, slip.top() + 138, tw, 80), title)
+    wrapped(p, QRectF(x, slip.top() + 138, tw, 80), title)
 
 
 # ------------------------------------------------------------------ menu «Grafica»

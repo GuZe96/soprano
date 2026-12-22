@@ -83,7 +83,11 @@ Gli ospiti non possono cancellare né far partire niente. Con **Spegni** il serv
 
 ### Aspetto e lingua
 
-In **Impostazioni > Aspetto** scegli la grafica, che cambia subito anche mentre qualcuno canta: Juke-box (in quattro colori), Musicassette, Televideo, Manifesti o Librone. Lì ci sono anche la lingua, le maiuscole del testo e le immagini di sfondo.
+**Troppe cose sullo schermo?** In **Impostazioni > Aspetto > Finestra principale** scegli **Semplice**: un elenco di canzoni con un tasto su ogni riga. **Canta** la fa partire subito; se qualcuno sta già cantando il tasto diventa **Metti in coda**. Microfoni, eco e tono si regolano da **Microfoni**, in alto. Con **Completa** torna tutto come prima.
+
+![Finestra semplice](docs/images/simple-it.png)
+
+In **Impostazioni > Aspetto** scegli anche la grafica, che cambia subito anche mentre qualcuno canta: Juke-box (in quattro colori), Musicassette, Televideo, Manifesti o Librone. Lì ci sono anche la lingua, le maiuscole del testo e le immagini di sfondo.
 
 ## Scaricare i brani
 

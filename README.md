@@ -83,7 +83,11 @@ Guests can't delete or start anything. Use **Turn off** to stop the service. Win
 
 ### Look and language
 
-In **Settings > Look** you choose the design, which changes at once even while someone is singing: Jukebox (in four colors), Cassette tapes, Teletext, Posters or Songbook. The language, the case of the lyrics and the background pictures are there too.
+**Too many things on the screen?** In **Settings > Look > Main window** choose **Simple**: a list of songs with one button on each row. **Sing** starts it at once; if someone is already singing the button becomes **Add to queue**. Microphones, echo and key are under **Microphones**, at the top. **Full** brings everything back.
+
+![Simple window](docs/images/simple-en.png)
+
+In **Settings > Look** you also choose the design, which changes at once even while someone is singing: Jukebox (in four colors), Cassette tapes, Teletext, Posters or Songbook. The language, the case of the lyrics and the background pictures are there too.
 
 ## Downloading songs
 
