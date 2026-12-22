@@ -638,7 +638,7 @@ class Console(QMainWindow):
         if s.mics is None:  # prima volta, o impostazioni fino alla 1.2.2
             old = next((k for k, v in self._ins.items() if v == (s.mic_input_device, 0)), "")
             saved = [old]  # nessuno finché non lo si sceglie: aperto da solo potrebbe fischiare nelle casse
-            if self._ins and not old:
+            if self._ins and not old and s.mic_mode == "usb":
                 self.say(tr("Per cantare al microfono sceglilo in Impostazioni, «Dispositivi»."))
         else:
             saved = [m.get("input", "") for m in s.mics]

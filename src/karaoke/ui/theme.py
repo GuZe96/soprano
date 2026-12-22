@@ -266,6 +266,8 @@ QWidget#plain, QWidget#page {{ background: transparent; }}
 
 BackgroundRoot QLabel, BackgroundRoot QCheckBox {{ color: {t.on_cab}; }}
 BackgroundRoot QLabel#muted {{ color: {_rgba(t.on_cab, 0.86)}; }}
+BackgroundRoot QDialog QLabel {{ color: {t.on_dialog}; }}  /* aperte dal mobile, ma con il fondo delle finestre */
+BackgroundRoot QDialog QLabel#muted {{ color: {t.muted}; }}
 QLabel#partyCaption {{ font-size: {_px(22)}px; font-weight: bold; }}
 BackgroundRoot QLabel#partyCaption {{ color: {t.on_cab_mark}; }}
 QLabel#partyBig {{ font-family: "{t.title}"; font-size: {_tpx(72)}px; }}

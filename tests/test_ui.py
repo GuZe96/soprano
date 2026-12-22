@@ -907,6 +907,12 @@ def test_four_mics_levels_and_saved_by_name(qtbot, tmp_path, monkeypatch):
     assert [(m.device, m.volume, m.muted) for m in c2.mic.mics] == [(50, 1.0, True), (52, 0.4, False)]
 
 
+def test_first_start_says_where_to_choose_the_mic(qtbot, tmp_path, monkeypatch):
+    for mode, told in (("usb", True), ("mixer", False)):  # col mixer i microfoni non passano dal PC
+        c = mic_console(qtbot, tmp_path / mode, monkeypatch, Settings(mic_mode=mode))
+        assert ("Dispositivi" in c.statusBar().currentMessage()) == told, mode
+
+
 def test_missing_and_unplugged_mics(qtbot, tmp_path, monkeypatch):
     mics = [{"input": n, "volume": 100, "muted": False} for n in ("Uno", "Sparito", "Due")]
     c = mic_console(qtbot, tmp_path, monkeypatch, Settings(mics=mics, mic_output_device="Casse"))
@@ -1118,3 +1124,21 @@ def test_book_look_sorts_by_title_and_jumps_to_letter(qtbot, tmp_path, samples):
     tabs = {b.text(): b for b in c.letter_tabs.findChildren(QPushButton)}
     tabs["E"].click()
     assert c.song_list.currentRow() == order[1]
+
+
+def test_dialogs_opened_from_find_online_can_be_read(qtbot, tmp_path):
+    """Hanno il fondo delle finestre, non quello del mobile: le scritte bianche del mobile non si vedrebbero."""
+    from PySide6.QtWidgets import QLabel
+
+    from karaoke.ui import theme
+    from karaoke.ui.downloads_tab import AddSiteDialog, ConfirmDialog
+    c = make_console(qtbot, tmp_path)
+    for name, t in theme.THEMES.items():
+        c.set_theme(name)
+        for dlg in (ConfirmDialog("Mina", "Città vuota", "video", c.downloads), AddSiteDialog(c.downloads)):
+            muted = QLabel("nota", dlg)
+            muted.setObjectName("muted")
+            for label in dlg.findChildren(QLabel):
+                label.ensurePolished()
+                color = label.palette().color(label.foregroundRole()).name()
+                assert color == (t.muted if label is muted else t.on_dialog), (name, label.text())

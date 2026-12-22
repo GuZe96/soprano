@@ -240,6 +240,7 @@ Corretti 21 problemi, ognuno con il suo test. Tutto provato con simulazioni: mai
   `bin\yt-dlp-<versione>`. Dalla prossima apertura si usa quella cartella; se non parte si butta via e si torna alla versione inclusa. Provato con un
   piccolo programma fatto con PyInstaller, non ancora con l'exe di Soprano.
 - **Finestra**: entra in 1020x600, sugli schermi piccoli si apre a tutto schermo. Elenco e coda tengono posizione e selezione quando si aggiornano.
+  Le finestre aperte da «Trova online» (artista e titolo, nuovo sito, sito di basi) avevano le scritte bianche del mobile su fondo chiaro.
 - **Aggiunte**: registro `errori.txt`, schermo sempre acceso mentre si canta, ricerca e coda da tastiera, parola cantata evidenziata nel Televideo,
   «Schermo del karaoke» e «Cambia cartella dei brani…» in Impostazioni, «Cerca testi mancanti».
 - **Lasciati fuori**: livellare il volume fra i brani (3,1 dB fra i 4 dell'utente, non serve), ritrovare i microfoni ricollegati senza riavviare,
