@@ -246,6 +246,28 @@ Corretti 21 problemi, ognuno con il suo test. Tutto provato con simulazioni: mai
 - **Lasciati fuori**: livellare il volume fra i brani (3,1 dB fra i 4 dell'utente, non serve), ritrovare i microfoni ricollegati senza riavviare,
   prove automatiche su GitHub, dividere `console.py`, impedire di aprire Soprano due volte.
 
+## Versione 1.5.0: revamp grafico, testo a tempo e download dal telefono (22 dicembre 2026)
+
+Richiesta dell'utente: il revamp grafico, sui bozzetti che ha approvato, e capire perché il testo va spesso fuori tempo. Durante il lavoro ha chiesto
+anche i download dal telefono. Provato con simulazioni e su 19 brani veri copiati fuori dalla libreria; mai aperti microfoni e uscite audio.
+
+- **Perché il testo andava fuori tempo**: (1) i tempi di LRCLIB sono di un'altra edizione del disco: un video comincia prima o dopo, o ha pezzi in più;
+  (2) i brani già in libreria con i soli tempi di riga non venivano mai sincronizzati; (3) in coreano e giapponese le lettere venivano buttate via;
+  (4) in TV le due righe cambiavano insieme, e la seconda arrivava troppo tardi. L'orologio di mpv non c'entra: errore massimo 25 ms.
+- **Rimedio**: `lyrics/shift.py` cerca lo spostamento del testo lungo tutto il brano, con salti dove la registrazione ha un pezzo in più. Scarto rimasto
+  circa 0 s in quasi tutti i 19 brani; righe riconosciute: Monster 21 -> 39, Numb 11 -> 15, Volare 9 -> 15, Come mai 63 -> 68, Dancing Queen 4 -> 6. I brani
+  sincronizzati dalle versioni di prima con tempi misti non si rifanno da soli: clic destro, «Sincronizza testo…».
+- **Finestra**: un solo campo per cercare; etichette da juke-box con due canzoni dello stesso artista; «chi la canta?» con i nomi di stasera; la coda sul
+  filo del microfono; la barra mostra i pezzi cantati. Il mixer prende il posto delle impostazioni audio, «Parlaci dentro» trova il microfono. Il modo
+  serata è stato tolto: quello che faceva lo fa la TV (microfono libero, QR) e «Pausa dopo questa canzone».
+- **TV**: la riga da cantare e quella dopo, gli assoli con il conto alla rovescia, «Tocca a» che finisce appena si sente la voce (o dopo 12 s).
+- **Codici**: prima venivano dall'id e cambiavano rifacendo l'indice; ora sono salvati nel `meta.json`, perché il libretto stampato resti giusto. Il tono si
+  ricorda per persona e canzone.
+- **Download dal telefono**: il telefono cerca passando dal PC e può chiedere solo un risultato di quella ricerca. Limiti: 15 minuti, 2 per telefono, 10 in
+  tutto. Se la canzone c'è già va subito in coda; se la chiedono in due si scarica una volta. Provato con un YouTube finto e il browser in formato telefono.
+- **Carattere**: Archivo (OFL), scaricato con il permesso dell'utente, al posto di Arial Black.
+- Un link incollato non faceva mai cercare il testo: ora decide il titolo del video (`NOT_ORIGINAL`).
+
 ## Ripartire da un clone (PC nuovo)
 
 ```powershell

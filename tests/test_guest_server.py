@@ -4,6 +4,7 @@ import urllib.request
 
 import pytest
 
+from karaoke.downloads.ytdlp_backend import DownloadError, SearchResult
 from karaoke.library.db import Library
 from karaoke.web.guest_server import GuestServer, clean_name
 
@@ -39,7 +40,8 @@ def test_requires_token_and_serves_page(srv):
     code, body = _call(base + f"/?k={s.token}")
     assert code == 200 and b"Soprano" in body and b"@@" not in body
     text = body.decode()
-    assert text.index('id="q"') < text.index('id="queue"') < text.index('id="list"')  # sotto 60 brani la coda non la vedeva nessuno
+    assert "%%" not in text and 'id="queue"' in text and 'id="list"' in text
+    assert _call(base + f"/font?k={s.token}")[0] == 200 and _call(base + "/font")[0] == 403
     assert "Nessun brano trovato" in text
 
 
@@ -61,6 +63,52 @@ def test_search_and_add_to_queue_with_limits(srv, qtbot):
     assert _call(base + "/api/queue" + k, {"song_id": "abc"})[0] == 400
     code, body = _call(base + "/api/queue" + k)
     assert json.loads(body)["queue"][0]["title"]
+
+
+class Tube:
+    def search(self, q, limit=8):
+        if q == "rotto":
+            raise DownloadError("Nessuna connessione")
+        return [SearchResult("Mina - Città vuota (Karaoke)", 200, "Basi", "https://youtu.be/abcdefghijk")] if q.endswith(" karaoke") else [
+            SearchResult("Mina - Città vuota", 190, "Mina", "https://youtu.be/bbbbbbbbbbb"),
+            SearchResult("Mina, il concerto intero", 7000, "Mina", "https://youtu.be/ccccccccccc"),
+            SearchResult("Mina in diretta", 0, "Mina", "https://youtu.be/ddddddddddd")]
+
+
+def test_phone_asks_the_pc_to_download(srv, qtbot, monkeypatch):
+    from karaoke.web import guest_server as mod
+    monkeypatch.setattr(mod, "MIN_SECONDS_BETWEEN_ADDS", 0)
+    s, _lib = srv
+    base, k, coming = f"http://127.0.0.1:{s.port}", f"?k={s.token}", []
+    s.coming = lambda phone: coming
+    assert _call(base + "/api/online" + k + "&q=mina")[0] == 400  # senza downloader
+    s.downloader = Tube()
+    code, body = _call(base + "/api/online" + k + "&q=mina")
+    found = json.loads(body)["found"]
+    assert code == 200 and [(x["karaoke"], x["artist"], x["title"]) for x in found] == [(True, "Mina", "Città vuota"), (False, "Mina", "Città vuota")]
+    assert _call(base + "/api/online?k=sbagliato&q=mina")[0] == 403
+    code, body = _call(base + "/api/online" + k + "&q=rotto")
+    assert code == 502 and "connessione" in json.loads(body)["error"]
+
+    good = {"id": found[0]["id"], "artist": "Mina", "title": "Città vuota", "singer": "Teo"}
+    with qtbot.waitSignal(s.wanted, timeout=3000) as got:
+        assert _call(base + "/api/download" + k, good)[0] == 200
+    assert got.args[0].url == "https://youtu.be/abcdefghijk" and got.args[1:] == ["Mina", "Città vuota", "Teo", "127.0.0.1"]
+    # solo i risultati di una ricerca: un indirizzo scritto a mano non passa
+    assert _call(base + "/api/download" + k, {**good, "id": "https://example.com/x"})[0] == 404
+    assert _call(base + "/api/download" + k, {**good, "singer": ""})[0] == 400
+    assert _call(base + "/api/download" + k, {"title": "x", "singer": "y"})[0] == 400
+    assert _call(base + "/api/download?k=no", good)[0] == 403
+    coming += [{"state": "running", "mine": True}, {"state": "error", "mine": True}]
+    assert _call(base + "/api/download" + k, good)[0] == 200  # quella fallita non conta
+    coming.append({"state": "queued", "mine": True})
+    assert _call(base + "/api/download" + k, good)[0] == 409  # due per telefono
+    coming[:] = [{"state": "queued", "mine": False}] * 10
+    assert _call(base + "/api/download" + k, good)[0] == 409  # dieci in tutto
+    with qtbot.waitSignal(s.unwanted, timeout=3000) as got:
+        assert _call(base + "/api/cancel" + k, {"id": 7})[0] == 200
+    assert got.args == [7, "127.0.0.1"]
+    assert _call(base + "/api/cancel" + k, {"id": "x"})[0] == 400
 
 
 def test_clean_name():

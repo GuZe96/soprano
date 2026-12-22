@@ -48,7 +48,8 @@ def test_countdown_painted(qtbot, samples):
     w.open_media(samples["mp3"])
     pl.seek(5.2)
     w.tick()
-    assert w.lyrics_view._state.countdown == 3
+    st = w.lyrics_view._state
+    assert st.intro and st.wait == pytest.approx(2.8) and not any(st.fills)
     w.grab()
 
 
@@ -71,14 +72,12 @@ def test_missing_lrc_and_bad_file(qtbot, tmp_path):
     assert not w.open_media(tmp_path / "virus.exe")
 
 
-def test_keys(qtbot, samples):
+def test_space_on_the_tv_is_the_play_button(qtbot, tmp_path, samples):
     from PySide6.QtCore import Qt
-    pl = FakePlayer()
-    w = KaraokeWindow(pl)
-    qtbot.addWidget(w)
-    w.open_media(samples["mp3"])
-    assert pl.is_playing()
-    qtbot.keyClick(w, Qt.Key_Space)
+    c, pl = party_console(qtbot, tmp_path, samples, "Nonna")
+    qtbot.keyClick(c.karaoke, Qt.Key_Space)
+    assert pl.is_playing() and c.now.startswith("Nonna")
+    qtbot.keyClick(c.karaoke, Qt.Key_Space)
     assert not pl.is_playing()
 
 
@@ -143,15 +142,15 @@ def test_import_search_queue_and_play_flow(qtbot, tmp_path, samples):
     assert c.queue_list.item(0).text().startswith("1. Nonna")
 
     assert c.play_next()  # parte il primo: cartello e poi brano
-    assert pl.path and "Barra gialla" in pl.path and c.now_label.text().startswith("Nonna")
+    assert pl.path and "Barra gialla" in pl.path and c.now.startswith("Nonna")
     assert c.queue_list.count() == 1
 
     pl.seek(pl.duration())  # il brano finisce da solo
     c._refresh_position()
-    assert "Luca" in c.now_label.text() and c.queue_list.count() == 0
+    assert "Luca" in c.now and c.queue_list.count() == 0
     pl.seek(pl.duration())
     c._refresh_position()
-    assert c.now_label.text() == "Nessun brano"  # coda finita
+    assert c.now == ""  # coda finita
     assert not c.play_next()
 
 
@@ -195,7 +194,7 @@ def test_skip_during_interstitial_does_not_double_start(qtbot, tmp_path, samples
     c.play_next()  # «salta» subito: il primo cartello non deve far partire il primo brano
     qtbot.wait(300)
     assert c.queue_list.count() == 0 and pl.path is not None
-    assert c.library.get(c.library.search()[1].id).label in c.now_label.text()
+    assert c.library.get(c.library.search()[1].id).label in c.now
 
 
 def test_missing_file_in_queue_is_skipped(qtbot, tmp_path, samples):
@@ -207,7 +206,7 @@ def test_missing_file_in_queue_is_skipped(qtbot, tmp_path, samples):
     c.library.queue_add(songs[1].id, "B")
     c.library.media_path(songs[0]).unlink()
     c.play_next()
-    assert "B" in c.now_label.text()
+    assert "B" in c.now
 
 
 def party_console(qtbot, tmp_path, samples, *singers):
@@ -230,14 +229,14 @@ def test_broken_song_is_skipped_and_silent_output_keeps_the_queue(qtbot, tmp_pat
     c.play_next()
     pl.failed = "file"
     c._refresh_position()
-    assert c.now_label.text().startswith("Luca") and "rovinato" in c.status.text()
+    assert c.now.startswith("Luca") and "rovinato" in c.status.text()
     pl.failed = "audio"  # la TV è spenta e la sua uscita non c'è: la coda non si deve svuotare da sola
     c._refresh_position()
-    assert singers(c) == ["Luca", "Anna"] and c.now_label.text() == "Nessun brano" and "Dispositivi" in c.status.text()
+    assert singers(c) == ["Luca", "Anna"] and c.now == "" and "Mixer" in c.status.text()
     c._refresh_position()
     assert singers(c) == ["Luca", "Anna"]
     c.play_pause()
-    assert c.now_label.text().startswith("Luca") and pl.is_playing()
+    assert c.now.startswith("Luca") and pl.is_playing()
 
 
 def test_play_goes_on_after_an_opened_file_and_after_the_timing_editor(qtbot, tmp_path, samples, monkeypatch):
@@ -246,9 +245,9 @@ def test_play_goes_on_after_an_opened_file_and_after_the_timing_editor(qtbot, tm
     assert c.open_path(str(samples["mp4"]))
     pl.seek(24)
     c._refresh_position()
-    assert c.now_label.text() == "Nessun brano" and singers(c) == ["Nonna", "Luca"]
+    assert c.now == "" and singers(c) == ["Nonna", "Luca"]
     c.play_pause()
-    assert c.now_label.text().startswith("Nonna") and pl.is_playing()
+    assert c.now.startswith("Nonna") and pl.is_playing()
 
     def exec_editor(dlg):
         pl.seek(24)  # nell'editor si arriva in fondo: il brano resta caricato
@@ -259,12 +258,12 @@ def test_play_goes_on_after_an_opened_file_and_after_the_timing_editor(qtbot, tm
     asked = []
     monkeypatch.setattr(c, "ask", lambda *a: asked.append(a) and False)
     c.edit_timing()
-    assert asked and c.now_label.text().startswith("Nonna") and pl.is_playing()  # sta cantando: prima si chiede
+    assert asked and c.now.startswith("Nonna") and pl.is_playing()  # sta cantando: prima si chiede
     monkeypatch.setattr(c, "ask", lambda *a: True)
     c.edit_timing()
     assert c.karaoke.kind is None and singers(c) == ["Nonna", "Luca"]
     c.play_pause()
-    assert c.now_label.text().startswith("Nonna") and pl.is_playing()
+    assert c.now.startswith("Nonna") and pl.is_playing()
 
 
 def test_announced_singer_keeps_the_place(qtbot, tmp_path, samples):
@@ -317,30 +316,31 @@ def test_selected_song_of_the_queue_stays_selected(qtbot, tmp_path):
     c.queue_list.verticalScrollBar().setValue(9)
     c.library.queue_add(c.library.search()[0].id, "Zio")
     c._guest_added("Dal cellulare: Zio")
-    assert c._selected_queue_id() == qid and c.queue_tone.isEnabled() and c.queue_list.verticalScrollBar().value() == 9
+    assert c._selected_queue_id() == qid and not c.panel.tools.isHidden() and c.queue_list.verticalScrollBar().value() == 9
     c.library.queue_pop()
     c.refresh_queue()
     assert c.queue_list.currentRow() == 0 and c._selected_queue_id() == qid
-    c.queue_tone.setValue(2)
+    c.tone_up.click()
+    c.tone_up.click()
     assert c._selected_queue_id() == qid and c.library.queue_list()[0].tone == 2
     c.library.queue_pop()  # il suo brano è partito: non c'è più niente da cambiare di tono
     c.refresh_queue()
-    assert not c.queue_tone.isEnabled() and c.queue_tone.value() == 0
+    assert c.panel.tools.isHidden()
 
 
 def test_emptying_the_queue_asks_first(qtbot, tmp_path, monkeypatch):
     c = big_library(qtbot, tmp_path, 3)
     asked, answer = [], [False]
     monkeypatch.setattr(c, "ask", lambda *a: asked.append(a) or answer[0])
-    c.clear_btn.click()
+    c.clear_act.trigger()
     assert not asked  # non c'è niente da togliere
     for s in c.library.search():
         c.library.queue_add(s.id)
     c.refresh_queue()
-    c.clear_btn.click()
+    c.clear_act.trigger()
     assert len(asked) == 1 and "3" in asked[0][1] and len(c.library.queue_list()) == 3
     answer[0] = True
-    c.clear_btn.click()
+    c.clear_act.trigger()
     assert not c.library.queue_list() and c.queue_list.count() == 0
 
 
@@ -357,6 +357,11 @@ def test_play_bar_fits_a_small_screen(qtbot, tmp_path):
     c.show()
     c.resize(1200, 640)  # un Full HD ingrandito al 150% da Windows
     assert c.height() == 640 and c.play_btn.mapTo(c, c.play_btn.rect().bottomLeft()).y() < 640
+    c.resize(1020, 600)
+    for i in range(c.looks.count()):  # in ogni grafica chi canta non finisce sotto i tasti, e della coda si vede qualcosa
+        c.looks.setCurrentRow(i)
+        qtbot.wait(20)
+        assert c.now_card.geometry().bottom() < c.skip_btn.geometry().top() and c.queue_list.height() > 70, c.settings.theme
 
 
 def test_standard_buttons_speak_the_language_of_the_program(qtbot, tmp_path):
@@ -384,7 +389,7 @@ def screen_kept_on():
     return before == 0x80000003
 
 
-def test_screen_stays_on_only_while_someone_sings_or_during_the_party(qtbot, tmp_path, samples):
+def test_screen_stays_on_while_someone_sings_and_while_the_qr_is_on_tv(qtbot, tmp_path, samples):
     c, _pl = party_console(qtbot, tmp_path, samples, "Nonna")
     c._refresh_position()
     assert not screen_kept_on()
@@ -394,9 +399,10 @@ def test_screen_stays_on_only_while_someone_sings_or_during_the_party(qtbot, tmp
     c.player.pause()
     c._refresh_position()
     assert not screen_kept_on()
-    c.party.show()
+    c.guest.host, c.guest.port = "127.0.0.1", 18792
+    c.guest.start()
     c._refresh_position()
-    assert screen_kept_on()
+    assert screen_kept_on()  # la TV è accesa e gli ospiti devono poter leggere il QR
     c.close()
     assert not screen_kept_on()
 
@@ -515,10 +521,10 @@ def test_wrong_file_does_not_disturb_who_is_singing(qtbot, tmp_path, samples, mo
     c.play_next()
     monkeypatch.setattr(QMessageBox, "warning", lambda *a: None)
     assert not c.open_path(str(tmp_path / "virus.exe"))
-    assert c.now_label.text().startswith("Nonna") and c.karaoke.lyrics_view.message() == ""
+    assert c.now.startswith("Nonna") and c.karaoke.lyrics_view.message() == ""
     pl.seek(24)
     c._refresh_position()
-    assert c.now_label.text().startswith("Luca")
+    assert c.now.startswith("Luca")
 
 
 def test_closing_waits_seconds_and_not_hours(qtbot, tmp_path, monkeypatch):
@@ -549,7 +555,7 @@ def test_play_button_starts_selected_song_or_queue(qtbot, tmp_path, samples):
     assert pl.path is None
     c.song_list.setCurrentRow(0)
     c.play_pause()  # brano scelto: parte
-    assert pl.path and c.now_label.text() != "Nessun brano"
+    assert pl.path and c.now
     assert pl.is_playing()
     c.play_pause()  # ora è pausa/play
     assert not pl.is_playing()
@@ -577,8 +583,8 @@ def test_tone_in_queue_is_applied_at_start_and_speed_resets(qtbot, tmp_path, sam
         c.song_list.setCurrentRow(row)
         c.enqueue_selected()
     c.queue_list.setCurrentRow(0)
-    assert c.queue_tone.isEnabled()
-    c.queue_tone.setValue(3)
+    for _ in range(3):
+        c.tone_up.click()
     assert c.library.queue_list()[0].tone == 3 and "+3" in c.queue_list.item(0).text()
     c.play_next()
     assert pl.pitch == 3 and c.pitch.value() == 3 and pl.speed == 1.0
@@ -591,10 +597,8 @@ def test_tone_in_queue_is_applied_at_start_and_speed_resets(qtbot, tmp_path, sam
 def test_theme_switch_applies_and_is_saved(qtbot, tmp_path):
     from karaoke.ui import theme
     c = make_console(qtbot, tmp_path)
-    assert c.tabs.count() == 2 and c.tabs.tabText(0) == "Brani" and c.tabs.tabText(1) == "Trova online"
-    assert c.tabs.widget(1) is c.downloads
-    for name in theme.THEMES:
-        c.theme_box.setCurrentIndex(c.theme_box.findData(name))
+    for i, name in enumerate(theme.THEMES):
+        c.looks.setCurrentRow(i)
         assert c.settings.theme == name
         assert c.karaoke.lyrics_view.fill.name() == (theme.THEMES[name].sung or theme.THEMES[name].accent)
     assert theme.get("inesistente").name == theme.DEFAULT
@@ -624,7 +628,7 @@ def test_video_with_lrc_shows_two_line_overlay(qtbot, samples):
     w.tick()
     assert w.overlay.isVisible()
     st = w.overlay.view._state
-    assert st.main is not None and st.top is not None
+    assert st.main is not None or st.upcoming is not None
     w.show_interstitial("x")
     assert not w.overlay.isVisible()
 
@@ -689,20 +693,20 @@ def test_lyrics_case_option(qtbot, tmp_path):
 def test_strip_code_finds_and_queues_song(qtbot, tmp_path, samples):
     """Il codice dell'etichetta (A1, A2…) scritto nella ricerca + Invio mette in coda quel brano."""
     from PySide6.QtCore import Qt
-    from karaoke.ui.delegates import song_code, song_id
+    from karaoke.library.db import code_number, song_code
     assert [song_code(i) for i in (1, 9, 10, 234, 235)] == ["A1", "A9", "B1", "Z9", "AA1"]
-    assert all(song_id(song_code(i)) == i for i in range(1, 6319))
-    assert song_id("azzurro") is None and song_id("A0") is None and song_id("") is None
+    assert all(code_number(song_code(i)) == i for i in range(1, 6319))
+    assert code_number("azzurro") is None and code_number("A0") is None and code_number("") is None
     c = make_console(qtbot, tmp_path)
     import_and_wait(qtbot, c, [samples["mp3"].parent])
     s = c.library.search()[-1]
-    c.search.setText(song_code(s.id).lower())
+    c.search.setText(song_code(s.code).lower())
     assert c.song_list.item(0).data(Qt.UserRole) == s.id
     c._search_enter()
     assert [q.song.id for q in c.library.queue_list()] == [s.id] and c.search.text() == ""
     other = next(x for x in c.library.search() if x.id != s.id)
-    c.library.update_song(other.id, "One", song_code(s.id), "", "")  # come cercare gli U2: prima il gruppo, e niente coda
-    c.search.setText(song_code(s.id))
+    c.library.update_song(other.id, "One", song_code(s.code), "", "")  # come cercare gli U2: prima il gruppo, e niente coda
+    c.search.setText(song_code(s.code))
     assert [c.song_list.item(i).data(Qt.UserRole) for i in range(2)] == [other.id, s.id]
     c._search_enter()
     assert len(c.library.queue_list()) == 1
@@ -725,72 +729,95 @@ def test_title_with_colon_is_not_taken_for_a_singer(qtbot, tmp_path, samples):
     c.library.update_song(s.id, "Notte: dal vivo", "I Fari", "", "")
     c.library.queue_add(s.id)
     c.play_next()
-    c._update_now_card()
-    assert c.now_card.singer == "I Fari - Notte: dal vivo" and c.karaoke.lyrics_view._singer == ""
+    assert (c.now_card.singer, c.now_card.title) == ("Notte: dal vivo", "I Fari") and c.karaoke.lyrics_view._singer == ""
 
 
-def test_strips_fit_and_render_in_both_views(qtbot, tmp_path, samples):
+def test_strips_pair_songs_of_the_same_artist_and_fit(qtbot, tmp_path):
+    from PySide6.QtCore import Qt
     c = make_console(qtbot, tmp_path)
-    import_and_wait(qtbot, c, [samples["mp3"].parent])
+    for i, (artist, title) in enumerate((("ABBA", "Fernando"), ("ABBA", "Mamma Mia"), ("ABBA", "Waterloo"), ("Mina", "Ancora"))):
+        c.library.add_song(title, artist, "audio", f"songs/{i}", f"{i}.mp3")
+    c.refresh_library()
     c.show()
+    rect = lambda i: c.song_list.visualItemRect(c.song_list.item(i))
     for w in (1500, 1020):
         c.resize(w, 800)
         qtbot.wait(80)
-        vw = c.song_list.viewport().width()
-        for i in range(c.song_list.count()):
-            r = c.song_list.visualItemRect(c.song_list.item(i))
-            assert 230 <= r.width() and r.right() <= vw
-    c.view_btn.click()
-    assert not c.grab().isNull()
+        assert all(rect(i).left() >= 0 and rect(i).right() <= c.song_list.viewport().width() for i in range(4))
+        assert rect(0).left() == rect(1).left() and rect(1).top() > rect(0).top()  # sulla stessa etichetta
+        assert rect(2).left() > rect(0).left()  # la terza da sola, sull'etichetta dopo
+        assert not c.grab().isNull()
+    qtbot.mouseClick(c.song_list.viewport(), Qt.LeftButton, pos=rect(3).center())
+    assert c.selected_song().title == "Ancora"
+    asked = []
+    c.search_online = asked.append
+    below = rect(2).center()
+    below.setY(rect(1).center().y())
+    c.song_list.more_of.disconnect()
+    c.song_list.more_of.connect(asked.append)
+    qtbot.mouseClick(c.song_list.viewport(), Qt.LeftButton, pos=below)
+    assert asked == ["ABBA"]  # il posto vuoto propone un'altra canzone dello stesso artista
 
 
-def test_karaoke_background_modes_and_duet_setting(qtbot, tmp_path, samples):
+def test_tv_background_image_and_duet_setting(qtbot, tmp_path, samples):
     from PySide6.QtGui import QImage
     img = tmp_path / "k.png"
     im = QImage(32, 18, QImage.Format_RGB32)
     im.fill(0x884422)
     im.save(str(img))
     c = make_console(qtbot, tmp_path)
-    assert c.settings.lyrics_bg == "aurora"
     c.karaoke.resize(640, 360)
-    for mode in ("classico", "aurora", "particelle", "onde"):
-        c.kbg_box.setCurrentIndex(c.kbg_box.findData(mode))
-        assert c.karaoke.lyrics_view.bg_mode == mode and not c.karaoke.lyrics_view.grab().isNull()
-    c.kbg_box.setCurrentIndex(c.kbg_box.findData("immagine"))
-    c.settings.lyrics_bg_image = str(img)
-    c._apply_karaoke_look()
-    assert c.karaoke.lyrics_view._bg_image is not None and not c.karaoke.lyrics_view.grab().isNull()
+    c._set_karaoke_image(str(img))
+    assert c.karaoke.lyrics_view._image is not None and not c.karaoke.lyrics_view.grab().isNull()
+    assert c.kbg_img_label.text() == "k.png" and Settings.load(tmp_path / "c.json").lyrics_bg_image == str(img)
+    c.kbg_clear_btn.click()
+    assert c.karaoke.lyrics_view._image is None and c.settings.lyrics_bg_image == ""
     c.duet_box.setChecked(True)
     assert c.karaoke.duet_auto and c.settings.duet_auto
     assert c.karaoke.open_media(samples["mp3"])
     assert {ln.voice for ln in c.karaoke.cursor.lyrics.lines} == {1, 2}
 
 
-def test_party_mode_shows_queue_and_pause_holds_next_song(qtbot, tmp_path, samples):
-    pl = FakePlayer(24)
-    c = make_console(qtbot, tmp_path, player=pl)
-    import_and_wait(qtbot, c, [samples["mp3"]])
-    s = c.library.search()[0]
-    c.library.queue_add(s.id, "Nonna")
-    c.library.queue_add(s.id, "Luca")
-    c.library.queue_add(s.id, "Anna")
-    c.refresh_queue()
-    c.play_next()  # parte Nonna
-    c.party.show()
-    c._update_party()
-    assert c.party.now_singer.text() == "Nonna"
-    assert c.party.next_singer.text() == "Luca" and "Anna" in c.party.later.text()
-    c.party.karaoke_btn.click()  # apre/chiude la finestra karaoke dal modo serata
-    c.party.karaoke_btn.click()
-    # pausa serata: a fine brano non parte Luca
-    c.party.pause_btn.setChecked(True)
-    assert c.party_paused and not pl.is_playing()
-    pl.seek(24)  # il brano è arrivato alla fine
+def test_pause_after_this_song_holds_the_next_singer(qtbot, tmp_path, samples):
+    c, pl = party_console(qtbot, tmp_path, samples, "Nonna", "Luca", "Anna")
+    c.play_next()
+    assert c.now_card.singer == "Nonna"
+    c.pause_act.setChecked(True)
+    assert pl.is_playing()  # la canzone in corso va avanti
+    pl.seek(24)
     c._refresh_position()
-    assert [q.singer for q in c.library.queue_list()] == ["Luca", "Anna"]
-    c.party.pause_btn.setChecked(False)
-    c._refresh_position()
-    assert [q.singer for q in c.library.queue_list()] == ["Anna"]  # ora è partito Luca
+    assert singers(c) == ["Luca", "Anna"] and c.now == "" and not c.pause_act.isChecked()
+    assert c.now_card.singer == "Luca" and c.now_card.caption == "Il prossimo"
+    c.play_pause()
+    assert singers(c) == ["Anna"] and c.now.startswith("Luca")
+
+
+def test_called_singer_starts_by_singing(qtbot, tmp_path, samples, monkeypatch):
+    """«Tocca a»: la canzone parte da sola dopo un po', o appena si sente la voce (non subito: è ancora quella di prima)."""
+    from types import SimpleNamespace
+    from karaoke.ui import console as mod
+    now = [100.0]
+    monkeypatch.setattr(mod.time, "monotonic", lambda: now[0])
+    c, pl = party_console(qtbot, tmp_path, samples, "Nonna", "Luca")
+    c.interstitial_ms = 12000
+    c.mic = SimpleNamespace(levels=(0.5, 0.0), lost=False, stop=lambda: None)
+    c.play_next()
+    for _ in range(3):
+        c._call()
+    assert c._pending is not None and c.karaoke.lyrics_view.call.seconds == 12
+    now[0] += 3
+    c._call()
+    c._call()
+    assert c._pending is None and c.now.startswith("Nonna") and pl.is_playing()
+    c.mic.levels = (0.0, 0.0)
+    c.play_next()
+    now[0] += 11.5
+    c._call()
+    assert c._pending is not None
+    now[0] += 1
+    c._call()
+    assert c.now.startswith("Luca") and pl.is_playing()
+    c.mic = None
 
 
 def test_phone_dialog_starts_and_stops_server(qtbot, tmp_path):
@@ -802,49 +829,34 @@ def test_phone_dialog_starts_and_stops_server(qtbot, tmp_path):
     assert not c.guest.running
     d.toggle.click()
     assert c.guest.running and "?k=" in d.url.text()
-    c._update_party()
-    assert c.party.qr.isVisibleTo(c.party) or True
+    c._show_free()
+    assert c.karaoke.lyrics_view.phone_url == c.guest.url()  # il QR è anche in TV
     d.toggle.click()
     assert not c.guest.running
     c.guest.stop()
 
 
-def test_interstitial_play_and_party_pause(qtbot, tmp_path, samples):
-    pl = FakePlayer(24)
-    c = make_console(qtbot, tmp_path, pl)
-    import_and_wait(qtbot, c, [samples["mp3"]])
-    s = c.library.search()[0]
-    for who in ("Nonna", "Luca"):
-        c.library.queue_add(s.id, who)
+def test_play_while_a_singer_is_called(qtbot, tmp_path, samples):
+    c, pl = party_console(qtbot, tmp_path, samples, "Nonna", "Luca")
     c.interstitial_ms = 60000
     c.play_next()
+    assert not pl.is_playing() and c.now_card.caption == "Tocca a"
     c.play_pause()  # sul cartello: parte Nonna, Luca resta in coda
-    assert c.now_label.text().startswith("Nonna") and pl.is_playing()
-    assert [q.singer for q in c.library.queue_list()] == ["Luca"]
-    c.play_next()
-    c.set_party_pause(True)
-    c._card_done(c._start_token)  # scade il cartello di Luca: deve aspettare
-    assert not pl.is_playing()
-    c.set_party_pause(False)
-    assert c.now_label.text().startswith("Luca") and pl.is_playing()
+    assert c.now.startswith("Nonna") and pl.is_playing() and singers(c) == ["Luca"]
 
 
 def test_volume_and_mute_stay_in_sync_everywhere(qtbot, tmp_path):
     c = make_console(qtbot, tmp_path, FakePlayer(24))
-    bar, party = c.bar_volumes, c.party.volumes
-    for source in (bar, party):
-        source.base.setValue(source.base.value() - 7)
-        source.mic.setValue(source.mic.value() - 9)
-        source.mute.click()
-        assert c.base_vol.value() == bar.base.value() == party.base.value() == c.settings.base_volume
-        assert c.mic_vol.value() == bar.mic.value() == party.mic.value() == c.settings.mic_volume
-        assert c.mic_mute.isChecked() == bar.mute.isChecked() == party.mute.isChecked() == c.settings.mic_muted
-    c.base_vol.setValue(12)
-    c.mic_mute.setChecked(True)
-    assert bar.base.value() == party.base.value() == 12 and bar.mute.isChecked() and party.mute.isChecked()
+    bar = c.bar_volumes
+    bar.base.setValue(33)
+    assert c.mixer.music.value() == c.settings.base_volume == 33
+    c.mixer.music.setValue(12)
+    assert bar.base.value() == c.settings.base_volume == 12
+    bar.mic.setValue(61)
+    bar.mute.click()
+    assert c.settings.mic_volume == 61 and c.settings.mic_muted
     c.mode.setCurrentIndex(1)  # mixer: il microfono non passa dal PC
-    for x in (bar, party):
-        assert not x.mic.isEnabled() and not x.mute.isEnabled() and x.base.isEnabled()
+    assert not bar.mic.isEnabled() and not bar.mute.isEnabled() and bar.base.isEnabled()
 
 
 class FakeEngine:
@@ -852,6 +864,7 @@ class FakeEngine:
 
     def __init__(self, mics, out, **kw):
         self.mics, self.out, self.kw, self.failed, self.lost, self.stopped = mics, out, kw, set(), False, False
+        self.levels = [0.0] * len(mics)
         FakeEngine.made.append(self)
 
     def start(self):
@@ -894,23 +907,53 @@ def test_four_mics_levels_and_saved_by_name(qtbot, tmp_path, monkeypatch):
     c = mic_console(qtbot, tmp_path, monkeypatch, Settings())
     assert not FakeEngine.made and c.mic is None  # un microfono si apre solo se scelto: potrebbe fischiare nelle casse
     c.mic_ins[0].setCurrentIndex(c.mic_ins[0].findData("Uno"))
-    assert [c.audio_form.isRowVisible(r) for r in c.mic_rows] == [True, False, False, False]
+    assert [v.isEnabled() for v in c.mic_vols] == [True, False, False, False]
     c.mic_ins[2].setCurrentIndex(c.mic_ins[2].findData("Tre"))
     assert FakeEngine.made[0].stopped and c.mic is FakeEngine.made[1]
     c.mic_vols[2].setValue(40)
     c.mic_mutes[0].setChecked(True)
     assert len(FakeEngine.made) == 2  # volume e muto non fanno ripartire l'audio
     assert [(m.device, m.volume, m.muted) for m in c.mic.mics] == [(10, 1.0, True), (12, 0.4, False)]
-    assert c.audio_form.isRowVisible(c.mic_rows[2]) and not c.audio_form.isRowVisible(c.mic_rows[1])
     s = Settings.load(tmp_path / "c.json")
     c2 = mic_console(qtbot, tmp_path / "b", monkeypatch, s, first=50)  # i numeri di Windows sono cambiati
     assert [(m.device, m.volume, m.muted) for m in c2.mic.mics] == [(50, 1.0, True), (52, 0.4, False)]
 
 
+def test_talk_into_it_finds_the_microphone(qtbot, tmp_path, monkeypatch):
+    """«Parlaci dentro»: si ascoltano solo gli ingressi liberi e mai i cavi virtuali."""
+    from karaoke.ui import console as mod
+
+    class FakeListener:
+        def __init__(self, inputs):
+            self.inputs, self.peaks, self.stopped = inputs, {}, False
+            heard.append(self)
+
+        def start(self):
+            pass
+
+        def best(self):
+            return self.peaks and max(self.peaks, key=self.peaks.get) or ""
+
+        def stop(self):
+            self.stopped = True
+    heard, cable = [], "CABLE Output (VB-Audio Virtual Cable)"
+    monkeypatch.setattr(mod.devices, "Listener", FakeListener)
+    c = mic_console(qtbot, tmp_path, monkeypatch, Settings(), ins=("Uno", "Due", cable))
+    c.mic_ins[0].setCurrentIndex(c.mic_ins[0].findData("Uno"))
+    c.mixer.ears[1].click()
+    assert list(heard[0].inputs) == ["Due"]
+    c.mixer.ears[1].click()  # sta già ascoltando
+    assert len(heard) == 1
+    qtbot.wait(700)
+    heard[0].peaks["Due"] = 0.4
+    qtbot.waitUntil(lambda: heard[0].stopped, timeout=2000)
+    assert c.settings.mics[1]["input"] == "Due" and "Due" in c.status.text()
+
+
 def test_first_start_says_where_to_choose_the_mic(qtbot, tmp_path, monkeypatch):
     for mode, told in (("usb", True), ("mixer", False)):  # col mixer i microfoni non passano dal PC
         c = mic_console(qtbot, tmp_path / mode, monkeypatch, Settings(mic_mode=mode))
-        assert ("Dispositivi" in c.statusBar().currentMessage()) == told, mode
+        assert ("Mixer" in c.statusBar().currentMessage()) == told, mode
 
 
 def test_missing_and_unplugged_mics(qtbot, tmp_path, monkeypatch):
@@ -1028,9 +1071,15 @@ def test_sync_all_queues_only_songs_with_line_times(qtbot, tmp_path, samples, mo
     lrc = c.library.media_path(s).with_suffix(".lrc")
     lrc.write_text("[00:01.00]Tanti auguri", encoding="utf-8")
     c.sync_all()
-    assert asked == [s.id]
+    qtbot.waitUntil(lambda: asked == [s.id])
     lrc.write_text("[00:01.00]<00:01.00>Tanti <00:02.00>auguri", encoding="utf-8")
+    c.status.clear()
+    c.sync_all(quiet=True)  # come all'avvio: se non c'è niente da fare sta zitto
+    c._sync_task.wait(5)
+    qtbot.wait(20)
+    assert asked == [s.id] and c.status.text() == ""
     c.sync_all()
+    qtbot.waitUntil(lambda: "già sincronizzati" in c.status.text())
     assert asked == [s.id]
 
 
@@ -1054,7 +1103,7 @@ def test_remove_lyrics_hides_them_at_once_and_keeps_a_copy(qtbot, tmp_path, samp
     assert "non ha un testo" in c.status.text()
 
 
-def test_looks_menu_changes_everything_live_and_is_saved(qtbot, tmp_path, samples):
+def test_looks_change_everything_live_and_are_saved(qtbot, tmp_path, samples):
     from PySide6.QtCore import Qt
     from karaoke.ui import theme
     c = make_console(qtbot, tmp_path)
@@ -1066,46 +1115,86 @@ def test_looks_menu_changes_everything_live_and_is_saved(qtbot, tmp_path, sample
     c.refresh_queue()
     c.play_next()
     playing = c.player.path
-    c.open_party()
-    c.look_btn.click()
-    menu = c.looks
-    assert menu.count() == len(theme.THEMES) and not menu.item(0).icon().isNull()
+    assert c.looks.count() == len(theme.THEMES) and not c.looks.item(0).icon().isNull()
     for lang in ("it", "en"):
         c.set_language(lang)
-        for i in range(menu.count()):
-            menu.setCurrentRow(i)  # un clic o le frecce
-            t = theme.get(menu.item(i).data(Qt.UserRole))
+        for i in range(c.looks.count()):
+            c.looks.setCurrentRow(i)  # un clic o le frecce
+            t = theme.get(c.looks.item(i).data(Qt.UserRole))
             assert c.settings.theme == t.name and t.name in (tmp_path / "c.json").read_text(encoding="utf-8")
-            assert c.karaoke.lyrics_view.theme is c.party.theme is t
+            assert c.karaoke.lyrics_view.theme is t
             qtbot.wait(10)
-            bar = c.tabs.tabBar()
-            assert bar.width() >= bar.sizeHint().width(), (lang, t.name)  # le schede ci stanno anche alla misura minima
-            for w in (c, c.karaoke.lyrics_view, c.party):
+            assert c.width() == 1020, (lang, t.name)  # ci sta anche alla misura minima
+            for b in (c.play_btn, c.mixer_btn, c.show_btn, c.skip_btn, c.phone_btn, c.add_btn, c.settings_btn):
+                assert b.width() >= b.minimumSizeHint().width(), (lang, t.name, b.text())  # e nessuna scritta è tagliata
+            for w in (c, c.karaoke.lyrics_view, c.mixer):
                 assert not w.grab().isNull()
     assert c.player.path == playing  # il brano non si ferma
-    menu.close()
-    c.party.close()
 
 
-@pytest.mark.parametrize("how", ["esc", "double", "outside"])
-def test_looks_menu_closes(qtbot, tmp_path, how):
-    from PySide6.QtCore import QPoint, Qt
+def test_who_sings_it(qtbot, tmp_path):
+    """Scelto un brano, sotto l'elenco ci sono i nomi di stasera: un clic e quella persona è in coda."""
+    c = big_library(qtbot, tmp_path, 3)
+    songs = c.library.search()
+    c.song_list.setCurrentRow(0)
+    c.who.named.emit("Nonna")
+    assert singers(c) == ["Nonna"] and c.selected_song() is None and c.singers == ["Nonna"]
+    c.song_list.setCurrentRow(1)
+    c.who.named.emit("Luca")
+    assert c.singers == ["Luca", "Nonna"] and [q.song.id for q in c.library.queue_list()] == [songs[0].id, songs[1].id]
+
+
+def test_key_of_a_singer_is_remembered(qtbot, tmp_path, samples):
+    c, _pl = party_console(qtbot, tmp_path, samples, "Nonna")
+    song = c.library.search()[0]
+    c.play_next()
+    c.pitch.setValue(-2)  # nel mixer, mentre canta
+    c.song_list.setCurrentRow(0)
+    c.enqueue_selected("Nonna")
+    c.enqueue_selected("Nonna")
+    assert [(q.song.id, q.tone) for q in c.library.queue_list()] == [(song.id, -2)]
+
+
+def test_song_downloaded_by_a_phone_goes_in_the_queue(qtbot, tmp_path):
+    c = big_library(qtbot, tmp_path, 2)
+    c.downloads.ready_for.emit(c.library.search()[1].id, "Teo")
+    assert singers(c) == ["Teo"] and c.queue_list.count() == 1
+    c.downloads.ready_for.emit(999, "Teo")  # tolto nel frattempo dalla libreria
+    assert singers(c) == ["Teo"]
+
+
+def test_booklet_has_every_code(qtbot, tmp_path):
+    from PySide6.QtPdf import QPdfDocument
+    from karaoke.library.db import song_code
+    from karaoke.ui.booklet import write_booklet
+    c = big_library(qtbot, tmp_path, 150)
+    path = tmp_path / "libretto.pdf"
+    write_booklet(str(path), c.library.search())
+    doc = QPdfDocument()
+    doc.load(str(path))
+    words = "".join("".join(doc.getAllText(i).text().split()) for i in range(doc.pageCount()))
+    assert doc.pageCount() > 1 and all(song_code(s.code) + s.title.replace(" ", "") in words for s in c.library.search())
+    doc.close()
+    with pytest.raises(OSError):
+        write_booklet(str(tmp_path / "manca" / "libretto.pdf"), c.library.search())
+
+
+def test_artists_in_other_alphabets_stay_apart(qtbot, tmp_path):
+    from PySide6.QtPdf import QPdfDocument
+    from karaoke.ui.booklet import write_booklet
     c = make_console(qtbot, tmp_path)
-    c.show()
-    c.look_btn.click()
-    menu = c.looks
-    with qtbot.waitSignal(menu.destroyed, timeout=1000):
-        if how == "esc":
-            qtbot.keyClick(menu, Qt.Key_Escape)
-        elif how == "double":
-            pos = menu.visualItemRect(menu.item(1)).center()
-            qtbot.mouseClick(menu.viewport(), Qt.LeftButton, pos=pos)
-            chosen = menu.item(1).data(Qt.UserRole)
-            qtbot.mouseDClick(menu.viewport(), Qt.LeftButton, pos=pos)
-        else:
-            qtbot.mouseClick(menu, Qt.LeftButton, pos=QPoint(-20, -20))
-    if how == "double":
-        assert c.settings.theme == chosen
+    for i, artist in enumerate(("Кино", "Мираж", "Мираж (live)", "Mina")):
+        c.library.add_song(f"Brano {i}", artist, "audio", f"songs/{i}", f"{i}.mp3")
+    c.refresh_library()
+    assert [c.song_list.item(i).text().split(" - ")[0] for i in range(4)] == ["Mina", "Кино", "Мираж", "Мираж (live)"]
+    assert c.song_list._strips == [[0], [1], [2, 3]]
+    path = tmp_path / "libretto.pdf"
+    write_booklet(str(path), c.library.search())
+    doc = QPdfDocument()
+    doc.load(str(path))
+    text = doc.getAllText(0).text().replace("\r", "")
+    doc.close()
+    assert "Mina\nA4 Brano 3\n\nA1 Brano 0\n\nA2 Brano 1\nA3 Brano 2" in text  # le righe vuote sono i nomi in cirillico, che qui non si leggono
 
 
 def test_book_look_sorts_by_title_and_jumps_to_letter(qtbot, tmp_path, samples):

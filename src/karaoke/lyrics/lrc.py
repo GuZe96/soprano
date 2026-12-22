@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import bisect
-import math
 import re
 from dataclasses import dataclass, field, replace
 
@@ -14,9 +13,10 @@ VOICE_TAGS = {1: "M", 2: "F", 3: "D"}
 _OFFSET = re.compile(r"^\[offset:\s*([+-]?\d+)\s*\]", re.I | re.M)
 
 DEFAULT_LAST_LINE = 4.0  # durata della riga finale se non nota (s)
-LONG_PAUSE = 6.0  # pausa minima per mostrare il conto alla rovescia (s)
-COUNTDOWN_FROM = 5  # secondi di conto alla rovescia
-PREVIEW_AFTER = 1.0  # dopo quanti secondi dalla fine mostrare la riga seguente
+LONG_PAUSE = 6.0  # da questa durata una pausa è un assolo: si dice quanto manca (s)
+LEAD = 0.2  # la riga sale al suo posto un attimo prima di doverla cantare (s)
+LINGER = 0.3  # quanto resta una riga finita, se la prossima non è ancora arrivata (s)
+JOIN = 2.5  # righe più vicine di così sono un tratto cantato solo (s)
 
 
 @dataclass(frozen=True)
@@ -158,32 +158,15 @@ def parse_lrc(text: str) -> Lyrics:
 
 @dataclass(frozen=True)
 class CursorState:
-    main: Line | None  # riga grande (in corso, o prossima durante le pause)
-    upcoming: Line | None  # riga sotto
-    fills: tuple[float, ...]  # riempimento 0..1 per ogni parola di `main`
-    countdown: int | None  # 3,2,1 prima dell'attacco, altrimenti None
-    # pagina di due righe: restano a schermo finché finiscono entrambe, poi cambiano insieme
-    top: Line | None = None
-    bottom: Line | None = None
-    top_fills: tuple[float, ...] = ()
-    bottom_fills: tuple[float, ...] = ()
+    main: Line | None  # riga da cantare: quella in corso, o la prossima durante le pause
+    upcoming: Line | None = None  # riga dopo, da leggere intanto
+    fills: tuple[float, ...] = ()  # riempimento 0..1 per ogni parola di `main`
+    wait: float | None = None  # secondi all'attacco di `main`, solo negli assoli
+    intro: bool = False  # l'attesa è prima della prima riga
+    over: bool = False  # l'ultima riga è finita
 
 
-EMPTY = CursorState(None, None, (), None)
-
-
-def with_page(st: CursorState, lines: list[Line], m: int) -> CursorState:
-    """Aggiunge la pagina (righe 2k e 2k+1) che contiene la riga `m`, quella in corso o la prossima."""
-    a = m - (m % 2)
-    top = lines[a]
-    bottom = lines[a + 1] if a + 1 < len(lines) else None
-    zeros = lambda ln: (0.0,) * len(ln.words) if ln else ()  # noqa: E731
-    ones = lambda ln: (1.0,) * len(ln.words) if ln else ()  # noqa: E731
-    if m == a:
-        tf, bf = st.fills, zeros(bottom)
-    else:
-        tf, bf = ones(top), st.fills
-    return CursorState(st.main, st.upcoming, st.fills, st.countdown, top, bottom, tuple(tf), tuple(bf))
+EMPTY = CursorState(None)
 
 
 class LyricsCursor:
@@ -191,40 +174,28 @@ class LyricsCursor:
         self.lyrics = lyrics
 
     def state(self, t: float) -> CursorState:
-        ly = self.lyrics
-        if not ly:
+        lines, starts = self.lyrics.lines, self.lyrics.starts
+        if not lines:
             return EMPTY
-        idx = bisect.bisect_right(ly.starts, t) - 1  # riga in corso o ultima iniziata
-        n = len(ly.lines)
+        i = bisect.bisect_right(starts, t + LEAD) - 1  # riga in corso o ultima iniziata
+        before = lines[i].end if i >= 0 else 0.0
+        if i < 0 or (i + 1 < len(lines) and t >= before + LINGER):  # in pausa si mostra già la prossima
+            i += 1
+        main = lines[i]
+        pause = t < main.start and main.start - (before if i else 0.0) >= LONG_PAUSE
+        return CursorState(main, lines[i + 1] if i + 1 < len(lines) else None, tuple(w.fill(t) for w in main.words),
+                           main.start - t if pause else None, i == 0, i + 1 == len(lines) and t > main.end)
 
-        if idx < 0:
-            first = ly.lines[0]
-            st = CursorState(first, ly.lines[1] if n > 1 else None,
-                             (0.0,) * len(first.words), self._countdown(t, first.start, None))
-            return with_page(st, ly.lines, 0)
 
-        cur = ly.lines[idx]
-        nxt = ly.lines[idx + 1] if idx + 1 < n else None
-        if nxt is not None and t >= cur.end + PREVIEW_AFTER:
-            # pausa: mostra già la prossima riga
-            after = ly.lines[idx + 2] if idx + 2 < n else None
-            st = CursorState(nxt, after, (0.0,) * len(nxt.words), self._countdown(t, nxt.start, cur.end))
-            return with_page(st, ly.lines, idx + 1)
-        return with_page(CursorState(cur, nxt, tuple(self._fills(cur, t)), None), ly.lines, idx)
-
-    @staticmethod
-    def _fills(line: Line, t: float) -> list[float]:
-        return [w.fill(t) for w in line.words]
-
-    @staticmethod
-    def _countdown(t: float, next_start: float, prev_end: float | None) -> int | None:
-        remaining = next_start - t
-        if remaining <= 0 or remaining > COUNTDOWN_FROM:
-            return None
-        gap = next_start - (prev_end if prev_end is not None else 0.0)
-        if gap < LONG_PAUSE:
-            return None
-        return max(1, math.ceil(remaining))
+def sung_parts(lyrics: Lyrics) -> list[tuple[float, float]]:
+    """I tratti in cui si canta (inizio, fine): i vuoti in mezzo sono intro, assoli e coda."""
+    out: list[tuple[float, float]] = []
+    for ln in lyrics.lines:
+        if out and ln.start - out[-1][1] < JOIN:
+            out[-1] = (out[-1][0], max(out[-1][1], ln.end))
+        else:
+            out.append((ln.start, ln.end))
+    return out
 
 
 def alternate_voices(lyrics: Lyrics) -> Lyrics:

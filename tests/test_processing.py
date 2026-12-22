@@ -137,11 +137,10 @@ def test_line_timed_lyrics_get_word_times_and_a_copy(qtbot, lib):
     assert (lrc.parent / "A - Volare.lrc.old2").is_file()
 
 
-def test_lyrics_stay_when_voice_is_unclear_or_file_changed(qtbot, lib):
+def test_lyrics_changed_during_sync_are_kept(qtbot, lib):
     s = make_song(lib, with_txt=False)
     lrc = lib.root / s.folder / "A - Volare.lrc"
     lrc.write_text("[00:01.00]Volare", encoding="utf-8")
-    assert run(qtbot, lib, s, FakeAligner(good=0))[1] and lrc.read_text(encoding="utf-8") == "[00:01.00]Volare"
     run(qtbot, lib, s, FakeAligner(during=lambda: lrc.write_text("[00:09.00]corretto a mano", encoding="utf-8")))
     assert lrc.read_text(encoding="utf-8") == "[00:09.00]corretto a mano"
 
@@ -162,9 +161,26 @@ def test_song_queued_while_the_worker_is_ending_is_not_forgotten(qtbot, lib):
         m.prepare(s.id)
 
 
-def test_few_lines_after_moving_the_lyrics_are_not_trusted(monkeypatch):
-    from karaoke.lyrics import aligner, word_timing
-    text = "\n".join(f"[00:{i:02d}.00]riga numero {i}" for i in range(10, 18))
-    monkeypatch.setattr(word_timing, "time_lines", lambda lines, logp, vocab: (lines, 1))
-    monkeypatch.setattr(word_timing, "relocate", lambda lines, logp, vocab: lines)
-    assert aligner.Aligner._try(text, None) == (text, 0, 8)
+def test_whole_lyrics_are_moved_even_if_no_line_is_recognised(monkeypatch):
+    from karaoke.lyrics import aligner, shift, word_timing
+    text = "[00:10.00]una riga lunga\n[00:20.00]seconda riga\n[00:22.00]terza"
+    monkeypatch.setattr(shift, "find", lambda lines, logp, vocab, memo: ([1.5, 1.5, 0.0], 9.0))
+    monkeypatch.setattr(word_timing, "time_lines", lambda lines, logp, vocab: (lines, 0))
+    lines, sure = aligner.Aligner._place(text, None, {})
+    assert [ln.start for ln in lines] == [11.5, 21.5, 22.0] and sure == 9.0
+    assert lines[1].end == lines[1].words[-1].end == 22.0  # qui manca un pezzo: la riga si stringe, non passa sopra la prossima
+
+
+def test_a_failed_try_is_remembered(qtbot, lib):
+    from karaoke.jobs.processing import needs_word_times
+
+    class Unsure(FakeAligner):
+        def retime(self, *a):
+            return "", 0, 2
+    s = make_song(lib, with_txt=False)
+    lrc = lib.root / s.folder / "A - Volare.lrc"
+    lrc.write_text("[00:01.00]Volare", encoding="utf-8")
+    assert needs_word_times(lib.media_path(s))
+    run(qtbot, lib, s, Unsure())
+    assert lrc.read_text(encoding="utf-8").startswith("[00:01.00]Volare\n") and not needs_word_times(lib.media_path(s))
+    assert not list(lrc.parent.glob("*.old*"))

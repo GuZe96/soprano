@@ -24,7 +24,7 @@ You do not need to install anything else. On the first start, Soprano downloads 
 
 Windows SmartScreen may warn that the program is not signed. Click "More info" and then "Run anyway".
 
-Songs and settings are kept in the `dati` folder next to the program. To keep the songs somewhere else, for example on an external disk: **Settings > Activity > Change the songs folder…**
+Songs and settings are kept in the `dati` folder next to the program. To keep the songs somewhere else, for example on an external disk: **Settings > Library > Change the songs folder…**
 
 ## Updates
 
@@ -34,52 +34,62 @@ Soprano checks for a new version when it starts and then every 5 minutes. If the
 
 ### Songs
 
-- Use **Import files…** and **Import folder…** in the **Import** menu, or drag files, folders or ZIP archives onto the window. Files are copied; your originals are not changed.
+- Use **Import files…** and **Import folder…** in the **Add songs** menu, or drag files, folders or ZIP archives onto the window. Files are copied; your originals are not changed.
 - Supported formats: MP4, MKV, WEBM; MP3, M4A, FLAC or WAV with an LRC lyrics file; MP3 with a CDG file.
 - An LRC or CDG file imported on its own goes to the song with the same name that is already in the library.
-- Double-click a song to add it to the queue. From the keyboard: type in the search box and press Enter when only one song is left, or type its label code (for example `B3`). The down arrow moves to the list.
-- Right-click a song for more actions: **Find lyrics…** (from LRCLIB), **Timing editor…**, **Edit details…**, **Change cover…**, **Remove from library**.
-- Each song in the queue can have its own key. Select it in the queue to change its key in semitones.
-- When you add lyrics, Soprano syncs the words by itself in the background. If those lyrics come from another recording, it tries the others available and moves them onto the voice. For songs you already have: **Import** > **Sync the lyrics of every song**, or right click, **Sync lyrics…**
-- For audio songs without lyrics: **Import** > **Find missing lyrics**. It takes from LRCLIB only lyrics that have times and were made for a version as long as yours.
-- If the video already shows the words: right click, **Remove lyrics**. Songs downloaded as **Karaoke version** don't get Soprano's lyrics.
-- To fix the timing of the lyrics, open **Timing editor…**: play the song and press **Mark now** when the selected line starts.
+- Every song has a code, for example `B3`, that never changes. **Add songs** > **Songbook to print…** makes a PDF with all the codes, to leave on the table.
+- One box at the top does everything: title, artist, code or YouTube link. Enter adds the song to the queue when only one is left, and searches YouTube when there is none. The down arrow moves to the list.
+- Right-click a song for more actions: **Find lyrics…** (from LRCLIB), **Sync lyrics…**, **Timing editor…**, **Edit details…**, **Change cover…**, **Remove from library**.
 
-### Karaoke window
+### Who sings, and the queue
 
-![Karaoke window](docs/images/karaoke-en.png)
+- Click a song: below the list Soprano asks who sings it, with tonight's names ready. One click on a name and that person is in the queue. A double click adds the song without a name.
+- Select a row of the queue to raise or lower the key, or to remove it. Drag the rows to change the order. Soprano remembers each person's key for each song.
+- **Pass the microphone** stops the song and calls the next singer. The TV shows the name, and the song starts by itself after 12 seconds, or as soon as that person sings into the microphone.
+- Right-click the queue: **Pause after this song** and **Clear the queue…**
 
-- Open it with **Karaoke window**: it goes to the second screen by itself. If you have more screens, or the TV is the main one, choose the right screen in **Settings > Devices**.
-- Two lines are shown at a time. The words change colour in time with the music. Between songs, the next singer and the title are shown.
+### Lyrics in time
+
+- When you add lyrics, Soprano puts them in time with the voice by itself, in the background. If the lyrics come from another recording it moves them onto the voice, in pieces if needed, or tries the other lyrics available.
+- Songs already in the library that only have a time for each line are synced by themselves at startup. To redo one: right click, **Sync lyrics…**
+- For audio songs without lyrics: **Add songs** > **Find missing lyrics**. It takes from LRCLIB only lyrics that have times and were made for a version as long as yours.
+- If the video already shows the words: right click, **Remove lyrics**. Downloaded karaoke versions don't get Soprano's lyrics.
+- To fix the timing by hand, open **Timing editor…**: play the song and press **Mark now** when the selected line starts.
+- If it is the TV that shows the picture late: **Mixer** > **Lyrics delay**.
+
+### TV
+
+![TV window](docs/images/karaoke-en.png)
+
+- Open it with **TV off** / **TV on**: it goes to the second screen by itself. If you have more screens, or the TV is the main one, choose the right one in **Settings > Look > TV screen**.
+- It shows the line to sing and the next one. The words change colour in time with the music. Below is the whole song, with the sung parts and the solos.
+- When nobody is singing it shows the QR code for the phones, if it is on, and a few songs to start with.
 - F11: full screen. Space: pause. Esc: leaves full screen, or closes the window.
 
-### Microphone
+### Microphones and mixer
 
-- **USB microphone in this PC**: up to 4 microphones plugged into the PC. The first time they are all off: choose yours in **Settings > Devices**. In **Settings > Sound** each one has its own volume and mute. Soprano adds reverb, a noise gate and a feedback filter (against whistles and echo from the speakers). Use **Mute microphones** to mute them.
-- **Mixer (this PC only plays the music)**: the microphones go to a mixer, and the PC sends only the music to it.
-- The feedback filter is not an echo canceller. Keep the microphone away from the speakers and the volume not too high.
+- **Mixer**, at the bottom, has one channel for each microphone, up to 4, with the singer's name, the volume, the mute and the level of the voice.
+- The first time all the microphones are off. Press **Talk into it** and speak into the microphone: Soprano finds it by itself. Or choose it from the list below the channel.
+- **Echo** and **Noise** are the two knobs. **Stop whistles from the speakers** is the feedback filter: it is not an echo canceller, so keep the microphone away from the speakers and the volume not too high.
+- If your microphones go to a real mixer, choose the mode **Mixer (this PC only plays the music)**: the PC sends only the music to it.
 
-### Phone queue
+### Phones
 
-Turn on **Phone queue** to show a QR code. Guests scan it with their phone while on the same Wi-Fi as the PC, then search for a song and add it to the queue. Guests can do nothing else. Use **Turn off** to stop it. Windows may ask to allow the network: choose private networks.
+Press **Show the QR on TV**. Guests scan the code with their phone while on the same Wi-Fi as the PC, type their name and pick a song. The phone tells them how many songs are left before their turn.
 
-### Party mode
+If a song is not there they can search YouTube and have the PC download it: when it is ready it goes in the queue under their name. The phone shows the progress, and they can change their mind. Each phone can have 2 songs on the way, 10 in all, and each song can be up to 15 minutes long.
 
-**Party** shows the whole screen with who is singing, who is next, the queue and the QR code. **Pause the party** stops the current song and stops the automatic move to the next one until you resume. Leave with **Leave party mode** or Esc.
+Guests can't delete or start anything. Use **Turn off** to stop the service. Windows may ask to allow the network: choose private networks.
 
 ### Look and language
 
-**Design**, at the top right, changes the look of the whole program at once, even while someone is singing: Jukebox (in four colors), Cassette tapes, Teletext, Posters or Songbook. Your choice is remembered.
+In **Settings > Look** you choose the design, which changes at once even while someone is singing: Jukebox (in four colors), Cassette tapes, Teletext, Posters or Songbook. The language, the case of the lyrics and the background pictures are there too.
 
-In **Settings**, the **Look** tab has the same choice, and sets whether the lyrics are shown as written, in all uppercase or in all lowercase. There is also a background option.
+## Downloading songs
 
-The button at the top right, **IT** or **EN**, switches the language.
+Type a title in the box at the top and press Enter, or paste a YouTube link, or use **Add songs** > **Search YouTube and karaoke sites…** You can search YouTube or the karaoke sites in the list (**Search the site**). Add a site with **Add site…**.
 
-## Find online
-
-Use the **Find online** tab. Type a title and press Enter, or paste a YouTube link. You can search YouTube or the karaoke sites in the list (**Search the site**). Add a site with **Add site…**.
-
-Under **Show:** choose **Karaoke version** or **Original**. Then download with **Video** (MP4) or **MP3** (audio only). For originals, the lyrics are searched for by themselves on LRCLIB.
+Under **Show:** choose **Karaoke version** or **Original**. Then download with **Video** (MP4) or **MP3** (audio only). For originals, the lyrics are searched for on LRCLIB and put in time with the voice by themselves.
 
 YouTube changes often. If downloads stop working, press **Update downloader**, then close Soprano and open it again.
 
@@ -98,7 +108,7 @@ The internet is used only for:
 - iTunes and Deezer: album covers.
 - PyPI: the new downloader, when you press **Update downloader**.
 
-The phone queue works only on your own local Wi-Fi.
+The page for the phones works only on your own local Wi-Fi. When a guest searches YouTube, the phone loads the video previews from YouTube.
 
 ## If something goes wrong
 
@@ -107,7 +117,7 @@ The phone queue works only on your own local Wi-Fi.
 
 ## Known limits
 
-- Lyrics from LRCLIB usually have a time only for each line. Soprano listens to the song and finds the time of every word, but only where the voice stands out from the music. With screamed vocals, very loud backing or lyrics in non-Latin scripts, the highlight still moves at an even pace inside the line.
+- Lyrics from LRCLIB usually have a time only for each line. Soprano listens to the song and finds the time of every word, but only where the voice stands out from the music. With screamed vocals, very loud backing or scripts it can't read (it reads Latin, Korean and Japanese kana), the highlight still moves at an even pace inside the line.
 - Lyrics with no timing at all can't be synced in the portable version.
 - Windows only.
 

@@ -67,6 +67,48 @@ def same_cable(mic: str, out: str | None) -> bool:
     return bool(out) and "cable" in cable(out) and cable(mic) == cable(out)
 
 
+def is_virtual(name: str) -> bool:
+    """Ingressi che ripetono il suono del PC invece di ascoltare una voce."""
+    return bool(re.search(r"cable|virtual|voicemeeter|stereo mix|missaggio stereo|what u hear", name, re.I))
+
+
+class Listener:
+    """«Parlaci dentro»: per qualche secondo ascolta gli ingressi e dice in quale c'è una voce. Non esce nessun suono."""
+    VOICE = 0.06  # picco da voce vicina al microfono; chi parla dall'altra parte della stanza resta sotto
+
+    def __init__(self, inputs: dict[str, tuple[int, int]]):
+        """inputs: nome -> (apparecchio, canale), come mic_inputs()."""
+        self.inputs = inputs
+        self.peaks: dict[int, np.ndarray] = {}
+        self._streams: list = []
+
+    def start(self) -> None:
+        for dev in dict.fromkeys(d for d, _ in self.inputs.values()):
+            try:
+                info = sd.query_devices(dev)
+                s = sd.InputStream(samplerate=int(info["default_samplerate"]), device=dev, channels=info["max_input_channels"],
+                                   dtype="float32", callback=lambda data, _n, _t, _s, d=dev: self.hear(d, data))
+                s.start()
+                self._streams.append(s)
+            except Exception:  # un ingresso occupato non ferma gli altri
+                continue
+
+    def hear(self, dev: int, block: np.ndarray) -> None:
+        self.peaks[dev] = np.maximum(self.peaks.get(dev, 0.0), np.abs(block).max(axis=0))
+
+    def best(self) -> str | None:
+        """Il più forte, se è una voce: la stessa voce arriva piano anche negli altri microfoni."""
+        loud = {name: float(self.peaks[d][ch]) for name, (d, ch) in self.inputs.items() if d in self.peaks and ch < len(self.peaks[d])}
+        name = max(loud, key=loud.get, default=None)
+        return name if name and loud[name] >= self.VOICE else None
+
+    def stop(self) -> None:
+        for s in self._streams:
+            s.stop()
+            s.close()
+        self._streams = []
+
+
 def make_test_tone(sample_rate: int, seconds: float = 1.0, freq: float = 440.0) -> np.ndarray:
     t = np.arange(int(sample_rate * seconds)) / sample_rate
     tone = 0.2 * np.sin(2 * np.pi * freq * t)

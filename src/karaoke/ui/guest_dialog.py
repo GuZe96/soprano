@@ -51,7 +51,8 @@ class GuestDialog(QDialog):
     def refresh(self) -> None:
         if self.server.running:
             u = self.server.url()
-            self.info.setText(tr("Gli ospiti inquadrano il QR (stesso Wi-Fi di questo PC), scrivono il nome e scelgono il brano. Possono solo cercare e mettere in coda."))
+            self.info.setText(tr("Gli ospiti inquadrano il QR (stesso Wi-Fi di questo PC), scrivono il nome e scelgono il brano. "
+                                 "Se non c'è, possono farlo scaricare a questo PC da YouTube. Non possono cancellare né far partire niente."))
             self.qr.set_text(u)
             self.url.setText(u)
             self.toggle.setText(tr("Spegni"))

@@ -18,6 +18,10 @@ def shift_all(lines: list[Line], delta: float) -> list[Line]:
     return [_shift(ln, delta) for ln in lines]
 
 
+def shift_each(lines: list[Line], deltas: list[float]) -> list[Line]:
+    return [_shift(ln, d) for ln, d in zip(lines, deltas)]
+
+
 def shift_from(lines: list[Line], index: int, delta: float) -> list[Line]:
     """Sposta la riga `index` e tutte le successive (utile quando il testo è in ritardo solo da un certo punto)."""
     return lines[:index] + [_shift(ln, delta) for ln in lines[index:]]

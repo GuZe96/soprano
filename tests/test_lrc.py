@@ -1,6 +1,6 @@
 import pytest
 
-from karaoke.lyrics.lrc import LyricsCursor, parse_lrc
+from karaoke.lyrics.lrc import LyricsCursor, parse_lrc, sung_parts
 
 ENH = """[ti:x]
 [00:10.00]<00:10.00>Ciao <00:11.00>mondo<00:12.00>
@@ -47,33 +47,35 @@ def test_garbage_input():
     assert not parse_lrc("solo testo senza tempi")
 
 
-def test_cursor_before_first_line_and_countdown():
+def test_seconds_left_are_told_only_in_long_pauses():
     cur = LyricsCursor(parse_lrc(ENH))
     s = cur.state(2.0)
-    assert s.main.text == "Ciao mondo" and s.countdown is None  # troppo presto
-    s = cur.state(7.2)
-    assert s.countdown == 3 and set(s.fills) == {0.0}
+    assert s.main.text == "Ciao mondo" and s.wait == pytest.approx(8.0) and s.intro and set(s.fills) == {0.0}
+    cur = LyricsCursor(parse_lrc("[00:10.00]Uno\n[00:30.00]Due\n[00:35.00]Tre"))
+    assert cur.state(11.0).wait is None  # sta ancora cantando
+    s = cur.state(20.0)
+    assert (s.main.text, s.upcoming.text) == ("Due", "Tre") and s.wait == pytest.approx(10.0) and not s.intro
+    assert LyricsCursor(parse_lrc("[00:10.00]Uno\n[00:15.00]Due")).state(13.9).wait is None  # pausa corta
 
 
 def test_cursor_word_fill():
-    cur = LyricsCursor(parse_lrc(ENH))
-    s = cur.state(11.5)
-    assert s.main.text == "Ciao mondo"
-    assert s.fills == (1.0, pytest.approx(0.5))
+    s = LyricsCursor(parse_lrc(ENH)).state(11.5)
+    assert s.main.text == "Ciao mondo" and s.fills == (1.0, pytest.approx(0.5)) and s.wait is None
     assert s.upcoming.text == "Riga semplice qui"
 
 
-def test_cursor_previews_next_after_pause():
-    cur = LyricsCursor(parse_lrc("[00:10.00]Uno\n[00:30.00]Due\n[00:35.00]Tre"))
-    s = cur.state(20.0)  # in pausa lunga
-    assert s.main.text == "Due" and s.fills == (0.0,)
-    s = cur.state(27.0)
-    assert s.countdown == 3
-
-
-def test_no_countdown_for_short_gap():
-    cur = LyricsCursor(parse_lrc("[00:10.00]Uno\n[00:15.00]Due"))
-    assert cur.state(13.9).countdown is None
+def test_next_line_is_always_on_screen_before_it_is_sung():
+    """Chi canta legge avanti: la riga dopo si vede mentre si canta quella prima, e sale appena prima dell'attacco."""
+    cur = LyricsCursor(parse_lrc("[00:10.00]Uno\n[00:12.00]Due\n[00:14.00]Tre\n[00:16.00]Quattro\n[00:18.00]Cinque\n"))
+    seen, when = {}, {}
+    for i in range(950, 2000):
+        s = cur.state(i / 100)
+        for ln in filter(None, (s.main, s.upcoming)):
+            seen.setdefault(ln.text, i / 100)
+        when.setdefault(s.main.text, i / 100)
+    assert all(ln.start - seen[ln.text] >= 1.7 for ln in cur.lyrics.lines[1:])
+    assert when["Tre"] == pytest.approx(13.8) and set(cur.state(13.9).fills) == {0.0}
+    assert cur.state(17.0).upcoming.text == "Cinque" and cur.state(18.5).upcoming is None
 
 
 def test_empty_lyrics_state():
@@ -81,23 +83,14 @@ def test_empty_lyrics_state():
 
 
 def test_after_last_line():
-    s = LyricsCursor(parse_lrc(ENH)).state(100.0)
-    assert s.main.text == "Ultima" and s.fills == (1.0,)
+    cur = LyricsCursor(parse_lrc(ENH))
+    s = cur.state(100.0)
+    assert s.main.text == "Ultima" and s.fills == (1.0,) and s.over and not cur.state(21.0).over
 
 
-def test_two_line_pages_change_together():
-    lrc = "[00:10.00]Uno\n[00:12.00]Due\n[00:14.00]Tre\n[00:16.00]Quattro\n[00:18.00]Cinque\n"
-    cur = LyricsCursor(parse_lrc(lrc))
-    s = cur.state(10.5)
-    assert (s.top.text, s.bottom.text) == ("Uno", "Due") and set(s.bottom_fills) == {0.0}
-    s = cur.state(12.5)  # canta la seconda: restano a schermo entrambe, la prima è completa
-    assert (s.top.text, s.bottom.text) == ("Uno", "Due") and set(s.top_fills) == {1.0} and s.bottom_fills[0] > 0
-    s = cur.state(14.5)  # inizia la terza: pagina nuova
-    assert (s.top.text, s.bottom.text) == ("Tre", "Quattro")
-    s = cur.state(18.5)  # ultima riga sola
-    assert s.top.text == "Cinque" and s.bottom is None
-    s = cur.state(5.0)
-    assert (s.top.text, s.bottom.text) == ("Uno", "Due")
+def test_sung_parts_leave_out_intro_and_solos():
+    ly = parse_lrc("[00:10.00]Uno\n[00:12.00]Due\n[00:14.00]\n[00:40.00]Tre\n[00:42.00]")
+    assert sung_parts(ly) == [(10.0, 14.0), (40.0, 42.0)] and sung_parts(parse_lrc("")) == []
 
 
 def test_voice_prefixes_and_auto_duet_and_roundtrip():

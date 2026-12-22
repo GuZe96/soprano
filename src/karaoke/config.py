@@ -62,8 +62,7 @@ class Settings:
     language: str = ""  # "it", "en" o vuoto = lingua di Windows
     background: str = ""  # immagine di sfondo della console (vuoto = nessuna)
     background_opacity: int = 60  # 0-100: quanto si vede l'immagine
-    lyrics_bg: str = "aurora"  # sfondo della finestra karaoke: classico, aurora, particelle, onde, immagine
-    lyrics_bg_image: str = ""
+    lyrics_bg_image: str = ""  # immagine dietro al testo in TV (vuoto = il colore della grafica)
     lyrics_case: str = "normale"  # testo karaoke: normale (com'è scritto), maiuscolo, minuscolo
     duet_auto: bool = False  # duetto automatico: righe alterne di due colori
     mic_gate: int = 30  # noise gate: 0 = spento, 100 = molto severo
@@ -95,6 +94,8 @@ class Settings:
             v = data.get(name)
             if isinstance(v, kind) and (kind is bool or not isinstance(v, bool)):
                 setattr(s, name, v)
+        if data.get("lyrics_bg", "immagine") != "immagine":  # fino alla 1.4.0 l'immagine si vedeva solo scegliendola fra gli sfondi
+            s.lyrics_bg_image = ""
         if s.mics is not None:
             s.mics = [{k: v for k, v in m.items() if isinstance(v, MIC.get(k, ()))} if isinstance(m, dict) else {} for m in s.mics]
         s.mic_mode = s.mic_mode if s.mic_mode in ("usb", "mixer") else "usb"

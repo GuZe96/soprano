@@ -10,13 +10,33 @@ import unicodedata
 import numpy as np
 
 
+# lettere latine dei kana dove il nome Unicode non dice il suono (pronuncia inglese, quella imparata dal modello)
+_KANA = {"si": "shi", "ti": "chi", "tu": "tsu", "hu": "fu", "zi": "ji", "di": "ji", "du": "zu", "wo": "o"}
+
+
+def latin(c: str) -> str:
+    """Un carattere in lettere a-z: coreano e kana come si leggono, «*» (una lettera qualunque) per ideogrammi e altri
+    alfabeti, vuoto per tutto il resto."""
+    c = unicodedata.normalize("NFKC", c.casefold().replace("\u2019", "'"))
+    out = ""
+    for x in c:
+        name = unicodedata.name(x, "")
+        if name.startswith("HANGUL SYLLABLE"):
+            out += name.split()[-1].lower()
+        elif name.startswith(("HIRAGANA LETTER", "KATAKANA LETTER")):
+            s = name.split()[-1].lower()
+            if " SMALL " in name:  # きゃ, ファ: solo la vocale; っ non si sente
+                s = "" if s == "tu" else s[-1]
+            out += _KANA.get(s, s)
+        else:
+            base = "".join(y for y in unicodedata.normalize("NFKD", x) if not unicodedata.combining(y))
+            out += "".join(y for y in base if "a" <= y <= "z" or y == "'") or ("*" if x == "*" or (x.isalpha() and name[:8] != "KATAKANA") else "")
+    return out
+
+
 def normalize(word: str) -> str:
-    """Riduce una parola a lettere a-z e apostrofo dritto, minuscolo, senza accenti."""
-    s = word.lower().replace("\u2019", "'")  # apostrofo tipografico -> dritto
-    s = unicodedata.normalize("NFKD", s)
-    s = "".join(c for c in s if not unicodedata.combining(c))  # toglie gli accenti
-    s = "".join(c for c in s if ("a" <= c <= "z") or c == "'")
-    return s.strip("'")  # apostrofi isolati all'inizio o alla fine
+    """Una parola in lettere a-z e apostrofo dritto, minuscola, senza accenti; «*» dove non si sa come si legge."""
+    return "".join(map(latin, word)).strip("'")  # apostrofi isolati all'inizio o alla fine
 
 
 def align(logp: np.ndarray, words: list[str], vocab: dict[str, int], blank: int = 0):

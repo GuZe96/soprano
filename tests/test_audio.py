@@ -288,3 +288,14 @@ def test_feedback_leaves_normal_voice_range_alone():
     ("", "", False), ("CABLE Output (VB-Audio Virtual Cable)", None, False)])
 def test_same_cable_is_never_both_mic_and_speaker(mic, out, same):
     assert same_cable(mic, out) is same
+
+
+def test_listener_picks_the_microphone_with_the_voice():
+    from karaoke.audio.devices import Listener
+    li = Listener({"Uno": (3, 0), "Due": (3, 1), "Tre": (7, 0)})
+    assert li.best() is None
+    li.hear(3, np.array([[0.01, 0.02], [-0.03, 0.01]], np.float32))
+    assert li.best() is None  # solo rumore di fondo
+    li.hear(3, np.array([[0.08, -0.5]], np.float32))  # la stessa voce arriva piano anche nel primo
+    li.hear(7, np.array([[0.1]], np.float32))
+    assert li.best() == "Due"

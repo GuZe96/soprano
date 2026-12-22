@@ -167,27 +167,41 @@ def test_color_stops_with_the_voice_and_follows_syllables():
     assert second.fill(7.0) == pytest.approx(2 / 6, abs=0.08)  # «gi» cantate, la «o» comincia adesso
 
 
-def test_lyrics_of_another_recording_are_moved_onto_the_voice():
-    from karaoke.lyrics.word_timing import relocate, time_lines
-    text = ["luna piena stasera", "vento dal mare", "cammino piano piano", "torna presto amore", "dormi ancora un poco",
-            "canta la mia voce"]
-    real = [5, 10, 15, 23, 28, 33]  # dopo la terza riga questa registrazione rallenta di 3 secondi
-    words = []
-    for t, row in zip(real, text):
-        for k, w in enumerate(row.split()):
-            words.append((w, t + k * 0.9, 0.1))
-    logp = sung(words, 45)
-    wrong = lines_at(*[(25 + 5 * k, row) for k, row in enumerate(text)])  # testo di un'altra versione, 20 s dopo
-    moved = relocate(wrong, logp, ABC)
-    assert [round(ln.start) for ln in moved] == real
-    assert time_lines(moved, logp, ABC)[1] == len(text)
+TEXT = ["luna piena stasera", "vento dal mare", "cammino piano piano", "torna presto amore", "dormi ancora un poco",
+        "canta la mia voce", "sopra i tetti rossi", "passa un treno lento", "nessuno guarda fuori", "resta con me domani",
+        "balla fino a tardi", "chiudi quella porta"]
 
 
-def test_unrelated_lyrics_are_never_moved():
-    from karaoke.lyrics.word_timing import relocate
-    rng = np.random.default_rng(0)
-    logp = np.log(rng.dirichlet(np.full(27, 0.15), 50 * 60) + 1e-6)
-    rows = [(5 * k + 1, f"{a} {b} {c}") for k, (a, b, c) in enumerate(
-        [("sole", "nero", "alto"), ("mare", "calmo", "blu"), ("strada", "lunga", "vuota"), ("treno", "lento", "notte"),
-         ("pioggia", "sui", "vetri"), ("mani", "fredde", "ancora"), ("porta", "chiusa", "male"), ("cane", "che", "dorme")])]
-    assert relocate(lines_at(*rows), logp, ABC) is None
+def heard(starts):
+    return sung([(w, t + k * 0.9, 0.1) for t, row in zip(starts, TEXT) for k, w in enumerate(row.split())], max(starts) + 12)
+
+
+def placed(monkeypatch, rows, real):
+    from karaoke.lyrics import aligner
+    monkeypatch.setattr(aligner, "VOCAB", ABC)
+    return aligner.Aligner._place("\n".join(f"[{int(t // 60):02d}:{t % 60:05.2f}]{text}" for t, text in rows), heard(real), {})
+
+
+def test_lyrics_of_another_recording_are_moved_onto_the_voice(monkeypatch):
+    real = [5 + 5 * k + 3 * (k > 5) for k in range(12)]  # dopo la sesta riga questa registrazione ha 3 secondi in più
+    lines, sure = placed(monkeypatch, [(25 + 5 * k, row) for k, row in enumerate(TEXT)], real)
+    assert [ln.start for ln in lines] == pytest.approx(real, abs=0.1) and sure > 4
+
+
+def test_a_line_that_cannot_be_heard_follows_the_others(monkeypatch):
+    real = [5, 10, 15, 20, 25, 30]
+    rows = [(t + 2, "愛" if k == 3 else row) for k, (t, row) in enumerate(zip(real, TEXT))]
+    assert [ln.start for ln in placed(monkeypatch, rows, real)[0]] == pytest.approx(real, abs=0.1)
+
+
+def test_unrelated_lyrics_are_not_trusted():
+    from karaoke.lyrics.aligner import MIN_SURE
+    from karaoke.lyrics.shift import find
+    rows = ["sole nero alto", "mare calmo blu", "strada lunga vuota", "treno lento notte", "pioggia sui vetri", "mani fredde ancora"]
+    assert find(lines_at(*[(5 * k + 1, row) for k, row in enumerate(rows)]), heard([5, 10, 15, 20, 25, 30]), ABC)[1] < MIN_SURE
+
+
+def test_one_character_can_be_many_letters():
+    from karaoke.lyrics.word_timing import _steps
+    # 사랑 = sa-rang: il colore passa al secondo segno quando comincia la «r»
+    assert _steps("사랑", 0.0, 2.0, [0.0, 0.2, 1.0, 1.2, 1.4, 1.6]) == ((1.0, 0.5),)

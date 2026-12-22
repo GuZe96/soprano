@@ -10,6 +10,7 @@ import traceback
 from pathlib import Path
 
 import truststore
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox
 
 from karaoke import __version__, deps, i18n, updates
@@ -114,6 +115,7 @@ def main(argv: list[str] | None = None) -> int:
             console.say(tr("Aggiornamento non riuscito: {}", why))
     if len(argv) > 1:
         console.open_path(argv[1])
+    QTimer.singleShot(3000, lambda: console.sync_all(quiet=True))  # i testi già in libreria con i soli tempi di riga
     return app.exec()
 
 

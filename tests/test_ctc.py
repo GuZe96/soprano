@@ -22,7 +22,8 @@ def test_normalize():
     assert normalize("l\u2019amore") == "l'amore"
     assert normalize("'ciao'") == "ciao"
     assert normalize("123") == ""
-    assert normalize("愛") == ""
+    assert normalize("사랑해") == "saranghae" and normalize("アイドル") == "aidoru"
+    assert normalize("愛") == "*" and normalize("любовь") == "******"  # si sente una lettera, non si sa quale
     assert normalize("") == ""
 
 

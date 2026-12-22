@@ -1,90 +1,40 @@
-"""Coda da cellulare: una piccola pagina web sul Wi-Fi di casa. Gli ospiti cercano un brano e lo mettono in coda.
+"""Coda da cellulare: una piccola pagina web sul Wi-Fi di casa. Gli ospiti cercano un brano e lo mettono in coda; se non c'è lo
+fanno scaricare al PC.
 
 Sicurezza: si accende solo quando l'utente lo chiede; l'indirizzo contiene un codice casuale (nel QR) senza il quale
-non si legge né si scrive nulla; si può solo cercare in libreria e aggiungere in coda (mai cancellare o riprodurre);
-nomi e richieste hanno limiti di lunghezza e frequenza.
+non si legge né si scrive nulla; si può solo cercare, aggiungere in coda e chiedere un download (mai cancellare o riprodurre).
+Si scarica soltanto un risultato di una ricerca fatta da qui; degli indirizzi si accettano solo quelli di YouTube.
+Ognuno può rinunciare solo a quello che ha chiesto lui. Nomi, durata, numero e frequenza hanno un limite.
 """
 from __future__ import annotations
 
 import json
-import re
 import secrets
 import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from PySide6.QtCore import QObject, Signal
 
-from karaoke.i18n import language, tr
-from karaoke.library.db import Library
+from karaoke.downloads.ytdlp_backend import (NOT_ORIGINAL, DownloadError, Downloader, SearchResult, find_versions,
+                                             friendly_error, thumb_url)
+from karaoke.i18n import tr
+from karaoke.importer.importer import guess_names
+from karaoke.library.db import ERROR, TODO, Library, song_code
+from karaoke.web.guest_page import page
 
 MAX_QUEUE = 100
 MAX_SONGS = 60  # per ricerca
 MAX_BODY = 2048
 MIN_SECONDS_BETWEEN_ADDS = 2.0
+MAX_SECONDS = 15 * 60  # canzone più lunga che un telefono può far scaricare
+MAX_EACH, MAX_COMING = 2, 10  # download in attesa: per telefono e in tutto
+MAX_OFFERS = 400  # risultati di YouTube ricordati
+FONT = Path(__file__).resolve().parents[1] / "fonts" / "Archivo.ttf"
 BASE_PORT = 8765
-
-PAGE = """<!doctype html><html lang="@@lang@@"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Soprano</title>
-<style>
-*{box-sizing:border-box}body{margin:0;font:17px/1.4 Arial,sans-serif;background:#a9161c;color:#fff}
-header{padding:14px 16px;font:900 26px/1.1 "Arial Black",Arial,sans-serif;position:sticky;top:0;background:#a9161c}
-main{padding:0 14px 90px}label{display:block;font-weight:700;margin:0 0 4px}
-input{width:100%;padding:13px;border:2px solid #3c0709;border-radius:2px;background:#fbfaf3;color:#141414;font-size:17px;
-margin-bottom:12px}input:focus,button:focus{outline:3px solid #8fd8ea}
-.song{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;margin:8px 0;
-background:#fbfaf3;color:#141414;border-bottom:4px solid #d4262c}.t{font-weight:700}.a{font-size:15px;color:#5c584c}
-button{min-height:44px;background:#d4262c;color:#fff;border:0;border-bottom:4px solid #7a0d11;border-radius:3px;
-padding:8px 16px;font-weight:700;font-size:16px}
-#msg{position:fixed;left:0;right:0;bottom:0;padding:16px;background:#8fd8ea;color:#10262c;font-weight:700;
-text-align:center;display:none}
-h2{font:900 18px/1.2 "Arial Black",Arial,sans-serif;margin:6px 0}.q{padding:6px 0;border-top:1px solid #d98a8d}
-#more{width:100%;margin-top:4px;background:#7a0d11;border-color:#3c0709}#list{margin-top:18px}.no{padding:14px 0}
-</style></head><body>
-<header>Soprano</header><main>
-<label for="name">@@Il tuo nome@@</label><input id="name" maxlength="30" autocomplete="off">
-<label for="q">@@Cerca un brano o un artista…@@</label><input id="q" autocomplete="off">
-<h2>@@In coda adesso@@</h2><div id="queue"></div><button id="more" hidden></button>
-<div id="list"></div></main><div id="msg" role="status"></div>
-<script>
-const k=new URLSearchParams(location.search).get('k')||'';
-const $=id=>document.getElementById(id);
-$('name').value=localStorage.getItem('name')||'';
-function say(t){const m=$('msg');m.textContent=t;m.style.display='block';setTimeout(()=>m.style.display='none',3000)}
-async function api(path,opt){const r=await fetch(path+(path.includes('?')?'&':'?')+'k='+encodeURIComponent(k),opt);
- if(!r.ok)throw new Error((await r.json().catch(()=>({}))).error||'@@Errore@@');return r.json()}
-function row(parent,cls){const d=document.createElement('div');d.className=cls;parent.appendChild(d);return d}
-async function search(){try{const d=await api('/api/songs?q='+encodeURIComponent($('q').value));
- const l=$('list');l.textContent='';
- for(const s of d.songs){const r=row(l,'song'),b=row(r,'');
-  row(b,'t').textContent=s.title;row(b,'a').textContent=s.artist;
-  const btn=document.createElement('button');btn.textContent='@@Canta@@';
-  btn.onclick=async()=>{const n=$('name').value.trim();if(!n){say('@@Scrivi prima il tuo nome@@');return}
-   localStorage.setItem('name',n);
-   try{await api('/api/queue',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({song_id:s.id,singer:n})});
-    say('@@Aggiunto in coda!@@');queue()}catch(e){say(e.message)}};
-  r.appendChild(btn)}
- if(!d.songs.length)row(l,'no').textContent='@@Nessun brano trovato@@';
- if(d.more)row(l,'no').textContent='@@Ce ne sono altri: scrivi cosa cerchi@@'}catch(e){say(e.message)}}
-let all=false;
-async function queue(){try{const d=await api('/api/queue');const l=$('queue');l.textContent='';
- if(d.now){row(l,'q').textContent='@@Ora: @@'+d.now}
- if(!d.now&&!d.queue.length)row(l,'q').textContent='@@Nessuno: tocca a te!@@';
- d.queue.slice(0,all?99:3).forEach((x,i)=>{row(l,'q').textContent=(i+1)+'. '+(x.singer||'—')+': '+x.title});
- $('more').hidden=d.queue.length<4;
- $('more').textContent=all?'@@Mostra meno@@':'@@Mostra tutta la coda@@ ('+d.queue.length+')'}catch(e){}}
-$('more').onclick=()=>{all=!all;queue()};
-let t;$('q').oninput=()=>{clearTimeout(t);t=setTimeout(search,250)};
-search();queue();setInterval(queue,5000);
-</script></body></html>"""
-
-
-def page() -> str:
-    """La pagina nella lingua del programma (i testi sono nostri, senza apici né HTML)."""
-    return re.sub(r"@@(.+?)@@", lambda m: language() if m.group(1) == "lang" else tr(m.group(1)), PAGE)
 
 
 def lan_ip() -> str:
@@ -99,21 +49,36 @@ def lan_ip() -> str:
         s.close()
 
 
-def clean_name(name: str) -> str:
-    return "".join(c for c in str(name) if c.isprintable()).strip()[:30]
+def clean_name(name: str, limit: int = 30) -> str:
+    return "".join(c for c in str(name) if c.isprintable()).strip()[:limit]
+
+
+class Refused(Exception):
+    """La risposta per il telefono: (codice HTTP, testo)."""
 
 
 class GuestServer(QObject):
     queue_changed = Signal(str)  # testo per il pannello attività
+    wanted = Signal(object, str, str, str, str)  # SearchResult, artista, titolo, chi canta, telefono
+    unwanted = Signal(int, str)  # id fra i download, telefono
 
     def __init__(self, library: Library, host: str = "0.0.0.0", port: int = BASE_PORT):
         super().__init__()
         self.library, self.host, self.port = library, host, port
         self.token = ""
-        self.now_text = ""
+        self.now = ("", "", "")  # chi canta, titolo, artista
+        self.downloader: Downloader | None = None
+        self.coming = lambda phone: []  # download chiesti dai telefoni (DownloadsTab.coming)
         self._httpd: ThreadingHTTPServer | None = None
         self._last_add: dict[str, float] = {}
+        self._offers: dict[str, SearchResult] = {}
+        self._offered = 0
         self._lock = threading.Lock()
+        self._searching = threading.BoundedSemaphore(2)  # ricerche su YouTube insieme
+
+    @staticmethod
+    def _song(s) -> dict:
+        return {"id": s.id, "title": s.title, "artist": s.artist, "code": song_code(s.code)}
 
     @property
     def running(self) -> bool:
@@ -121,6 +86,68 @@ class GuestServer(QObject):
 
     def url(self, ip: str | None = None) -> str:
         return f"http://{ip or lan_ip()}:{self.port}/?k={self.token}"
+
+    # ---------- richieste dei telefoni (nei thread del server) ----------
+    def _slow_down(self, phone: str) -> None:
+        now = time.monotonic()
+        if now - self._last_add.get(phone, -99) < MIN_SECONDS_BETWEEN_ADDS:
+            raise Refused(429, tr("Piano, un brano alla volta!"))
+        self._last_add[phone] = now
+
+    def _queue(self, phone: str, data: dict) -> None:
+        song_id = int(data["song_id"])
+        with self._lock:
+            song = self.library.get(song_id)
+            if song is None:
+                raise Refused(404, tr("Brano non trovato"))
+            if len(self.library.queue_list()) >= MAX_QUEUE:
+                raise Refused(409, tr("La coda è piena."))
+            self._slow_down(phone)
+            singer = clean_name(data.get("singer", ""))
+            self.library.queue_add(song_id, singer)
+        self.queue_changed.emit(tr("Dal cellulare: {} ha messo in coda {}", singer or "—", song.label))
+
+    def _online(self, text: str) -> list[dict]:
+        if self.downloader is None or not text:
+            raise Refused(400, tr("Richiesta non valida"))
+        if not self._searching.acquire(blocking=False):
+            raise Refused(429, tr("Sto già cercando per qualcun altro: riprova fra poco."))
+        try:
+            found = find_versions(self.downloader, text)
+        except DownloadError as e:
+            raise Refused(502, str(e))
+        except Exception as e:
+            raise Refused(502, friendly_error(e))
+        finally:
+            self._searching.release()
+        out = []
+        with self._lock:
+            for r in (*found["karaoke"], *found["original"]):
+                if not r.duration or r.duration > MAX_SECONDS:  # anche le dirette, che non hanno durata
+                    continue
+                self._offered += 1
+                self._offers[key := str(self._offered)] = r
+                artist, title = guess_names(r.title)
+                out.append({"id": key, "video": r.title, "channel": r.channel, "length": r.duration_text, "thumb": thumb_url(r.url),
+                            "karaoke": bool(NOT_ORIGINAL.search(r.title)), "artist": artist, "title": title})
+            for old in list(self._offers)[:-MAX_OFFERS]:
+                del self._offers[old]
+        return out
+
+    def _download(self, phone: str, data: dict) -> None:
+        artist, title = clean_name(data.get("artist", ""), 80), clean_name(data.get("title", ""), 80)
+        singer = clean_name(data.get("singer", ""))
+        if not title or not singer:
+            raise Refused(400, tr("Servono il titolo e il tuo nome."))
+        with self._lock:
+            result = self._offers.get(str(data["id"]))
+            if result is None:
+                raise Refused(404, tr("Ricerca scaduta: cercala di nuovo."))
+            waiting = [x for x in self.coming(phone) if x["state"] not in (ERROR, TODO)]
+            if sum(x["mine"] for x in waiting) >= MAX_EACH or len(waiting) >= MAX_COMING:
+                raise Refused(409, tr("Ce ne sono già altre in arrivo: aspetta che finiscano."))
+            self._slow_down(phone)
+        self.wanted.emit(result, artist, title, singer, phone)
 
     def start(self) -> str:
         if self._httpd:
@@ -136,11 +163,12 @@ class GuestServer(QObject):
                 self.send_response(code)
                 self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", "no-store")
+                self.send_header("Cache-Control", "max-age=86400" if ctype == "font/ttf" else "no-store")
                 self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Referrer-Policy", "no-referrer")
                 self.send_header("Content-Security-Policy",
                                  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-                                 "connect-src 'self'")
+                                 "connect-src 'self'; font-src 'self'; img-src https://i.ytimg.com")
                 self.end_headers()
                 self.wfile.write(body)
 
@@ -154,54 +182,53 @@ class GuestServer(QObject):
                     return False
                 return True
 
+            def _answer(self, what) -> None:
+                try:
+                    self._json(200, what())
+                except Refused as e:
+                    self._json(*e.args[:1], {"error": e.args[1]})
+                except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+                    self._json(400, {"error": tr("Richiesta non valida")})
+
             def do_GET(self):
                 u = urlparse(self.path)
                 qs = parse_qs(u.query)
                 if not self._auth(qs):
                     return
+                q = (qs.get("q") or [""])[0].strip()
                 if u.path == "/":
                     self._send(200, page().encode(), "text/html; charset=utf-8")
+                elif u.path == "/font":
+                    self._send(200, FONT.read_bytes(), "font/ttf")
                 elif u.path == "/api/songs":
-                    q = (qs.get("q") or [""])[0][:60]
-                    songs = owner.library.search(q)
-                    self._json(200, {"more": len(songs) > MAX_SONGS,
-                                     "songs": [{"id": s.id, "title": s.title, "artist": s.artist} for s in songs[:MAX_SONGS]]})
+                    songs = owner.library.search(q[:60])
+                    self._json(200, {"more": len(songs) > MAX_SONGS, "songs": [owner._song(s) for s in songs[:MAX_SONGS]]})
+                elif u.path == "/api/online":
+                    self._answer(lambda: {"found": owner._online(q[:100])})
                 elif u.path == "/api/queue":
-                    items = owner.library.queue_list()[:50]
-                    self._json(200, {"now": owner.now_text,
-                                     "queue": [{"singer": q.singer, "title": q.song.label} for q in items]})
+                    self._answer(lambda: {
+                        "now": dict(zip(("singer", "title", "artist"), owner.now)),
+                        "queue": [{**owner._song(x.song), "singer": x.singer} for x in owner.library.queue_list()[:50]],
+                        "coming": owner.coming(self.client_address[0])})
                 else:
                     self._json(404, {"error": tr("Non trovato")})
 
             def do_POST(self):
-                u = urlparse(self.path)
+                u, phone = urlparse(self.path), self.client_address[0]
                 if not self._auth(parse_qs(u.query)):
                     return
-                if u.path != "/api/queue":
+                do = {"/api/queue": lambda d: owner._queue(phone, d), "/api/download": lambda d: owner._download(phone, d),
+                      "/api/cancel": lambda d: owner.unwanted.emit(int(d["id"]), phone)}.get(u.path)
+                if do is None:
                     return self._json(404, {"error": tr("Non trovato")})
-                try:
+
+                def work():
                     n = int(self.headers.get("Content-Length") or 0)
                     if n <= 0 or n > MAX_BODY:
                         raise ValueError
-                    data = json.loads(self.rfile.read(n))
-                    song_id = int(data["song_id"])
-                except (ValueError, KeyError, TypeError):
-                    return self._json(400, {"error": tr("Richiesta non valida")})
-                ip = self.client_address[0]
-                with owner._lock:
-                    now = time.monotonic()
-                    if now - owner._last_add.get(ip, -99) < MIN_SECONDS_BETWEEN_ADDS:
-                        return self._json(429, {"error": tr("Piano, un brano alla volta!")})
-                    if len(owner.library.queue_list()) >= MAX_QUEUE:
-                        return self._json(409, {"error": tr("La coda è piena.")})
-                    song = owner.library.get(song_id)
-                    if song is None:
-                        return self._json(404, {"error": tr("Brano non trovato")})
-                    singer = clean_name(data.get("singer", ""))
-                    owner.library.queue_add(song_id, singer)
-                    owner._last_add[ip] = now
-                owner.queue_changed.emit(tr("Dal cellulare: {} ha messo in coda {}", singer or '—', song.label))
-                self._json(200, {"ok": True})
+                    do(json.loads(self.rfile.read(n)))
+                    return {"ok": True}
+                self._answer(work)
 
         last = None
         for port in range(self.port, self.port + 10):

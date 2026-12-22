@@ -45,14 +45,10 @@ def icon(name: str, color: str, size: int = 28) -> QIcon:
     elif name == "pause":
         p.drawRoundedRect(QRectF(s * 0.26, s * 0.2, s * 0.17, s * 0.6), 3, 3)
         p.drawRoundedRect(QRectF(s * 0.57, s * 0.2, s * 0.17, s * 0.6), 3, 3)
-    elif name == "next":
-        path = QPainterPath()
-        path.moveTo(s * 0.22, s * 0.22)
-        path.lineTo(s * 0.62, s * 0.5)
-        path.lineTo(s * 0.22, s * 0.78)
-        path.closeSubpath()
-        p.drawPath(path)
-        p.drawRoundedRect(QRectF(s * 0.68, s * 0.22, s * 0.12, s * 0.56), 3, 3)
+    elif name == "check":
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(c, s * 0.17, Qt.SolidLine, Qt.FlatCap, Qt.MiterJoin))
+        p.drawPolyline([QPointF(s * 0.14, s * 0.52), QPointF(s * 0.4, s * 0.78), QPointF(s * 0.86, s * 0.22)])
     elif name in ("up", "down"):
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(c, s * 0.11, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))

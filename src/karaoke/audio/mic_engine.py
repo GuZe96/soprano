@@ -77,6 +77,7 @@ class MicEngine:
         self.processors = [MicProcessor(self.sample_rate, volume * m.volume, reverb, muted or m.muted, gate, feedback)
                            for m in self.mics]
         self._limiter = Limiter(threshold_db=-3.0, release_ms=100.0)  # sulla somma: più voci insieme non distorcono
+        self.levels = [0.0] * len(self.mics)  # quanto è forte adesso ogni microfono, dopo volume e muto (0-1)
         self.failed: set[int] = set()  # apparecchi che non si sono aperti
         self._buffers: dict[int, DriftBuffer] = {}
         self._streams: list = []
@@ -116,10 +117,13 @@ class MicEngine:
     def process_block(self, blocks: dict[int, np.ndarray], outdata: np.ndarray) -> None:
         """blocks: per ogni apparecchio, i suoi canali (frame, canali)."""
         mix = np.zeros((len(outdata), 1), np.float32)
-        for m, proc in zip(self.mics, self.processors):
+        fall = 0.5 ** (len(outdata) / self.sample_rate / 0.1)  # la lancetta scende a metà ogni decimo di secondo
+        for i, (m, proc) in enumerate(zip(self.mics, self.processors)):
             block = blocks.get(m.device)
             if block is not None and m.channel < block.shape[1]:
-                mix += proc.process(block[:, m.channel:m.channel + 1])
+                out = proc.process(block[:, m.channel:m.channel + 1])
+                mix += out
+                self.levels[i] = max(float(np.abs(out).max(initial=0.0)), self.levels[i] * fall)
         if len(self.mics) > 1:
             mix = np.clip(self._limiter(mix.T, self.sample_rate, reset=False).T, -1.0, 1.0)
         outdata[:] = mix  # uguale su tutti i canali di uscita

@@ -1,4 +1,4 @@
-"""Finestra karaoke: testo a tempo (audio+LRC) oppure video (MP4/MKV/WEBM)."""
+"""Finestra della TV: a chi tocca, testo a tempo (audio+LRC), video (MP4/MKV/WEBM) o CD+G, microfono libero."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -8,13 +8,13 @@ from PySide6.QtGui import QGuiApplication, QKeyEvent
 from PySide6.QtWidgets import QStackedLayout, QWidget
 
 from karaoke.i18n import tr
-from karaoke.lyrics.lrc import EMPTY, LyricsCursor, alternate_voices, parse_lrc
+from karaoke.lyrics.lrc import EMPTY, LyricsCursor, alternate_voices, parse_lrc, sung_parts
 from karaoke.lyrics.media import MediaKind, classify, find_cdg, find_lrc, read_text_guess
 from karaoke.player.base import Player
 from karaoke.player.cdg import CdgDecoder
 from karaoke.ui.branding import NAME
 from karaoke.ui.cdg_view import CdgView
-from karaoke.ui.lyrics_view import LyricsView
+from karaoke.ui.lyrics_view import Call, Label, LyricsView
 
 TICK_MS = 33
 
@@ -84,8 +84,10 @@ class KaraokeWindow(QWidget):
         self._timer.start()
 
     # --- brano ---
-    def open_media(self, path: str | Path) -> bool:
+    def open_media(self, path: str | Path, song: Label | None = None) -> bool:
         path = Path(path)
+        self.lyrics_view.set_call(None)
+        self.lyrics_view.set_free(False)
         kind = classify(path)
         if kind is None or not path.is_file():
             self.lyrics_view.set_message(tr("File non supportato o mancante:\n{}", path.name))
@@ -98,11 +100,12 @@ class KaraokeWindow(QWidget):
             except OSError:  # file occupato: si sente almeno la musica
                 kind = MediaKind.AUDIO
         self.kind = kind
-        self.lyrics_view.set_title(path.stem)
+        self.lyrics_view.song = song or Label("", path.stem)
         self.overlay.hide()  # può esserci ancora il testo del video di prima
         self.cursor = LyricsCursor(self._voices(self._read_lyrics(path)))
+        self.lyrics_view.parts = sung_parts(self.cursor.lyrics)
         if kind is MediaKind.VIDEO:  # il testo è disegnato da noi (non i sottotitoli di mpv)
-            self.overlay.view.set_state(EMPTY, 0.0)
+            self.overlay.view.set_state(EMPTY)
             self._stack.setCurrentWidget(self.video)
             self.video.winId()  # forza la finestra nativa
             self.player.load(str(path), video=True, wid=int(self.video.winId()))
@@ -120,6 +123,8 @@ class KaraokeWindow(QWidget):
     def clear_lyrics(self) -> None:
         """Il testo è stato tolto mentre il brano suona."""
         self.cursor = LyricsCursor(parse_lrc(""))
+        self.lyrics_view.parts = []
+        self.lyrics_view.set_message(tr("Testo tolto"))
 
     @staticmethod
     def _read_lyrics(path: Path):
@@ -137,14 +142,23 @@ class KaraokeWindow(QWidget):
         self.delay_ms = ms
 
     def show_interstitial(self, text: str) -> None:
-        """Messaggio tra un brano e l'altro (prossimo cantante e titolo)."""
+        """Nessun brano: un messaggio, o niente se poi si chiama show_call o show_free."""
         self.kind = None
         self.cdg = None
         self.overlay.hide()
-        self.lyrics_view.set_title("")
-        self.lyrics_view.set_state(EMPTY, 0.0)
-        self.lyrics_view.set_message(text)
-        self._stack.setCurrentWidget(self.lyrics_view)
+        v = self.lyrics_view
+        v.song, v.parts = None, []
+        v.set_call(None)
+        v.set_free(False)
+        v.set_state(EMPTY)
+        v.set_message(text)
+        self._stack.setCurrentWidget(v)
+
+    def show_call(self, call: Call) -> None:
+        """A chi tocca, prima che parta la sua canzone."""
+        if self.lyrics_view.call is None:
+            self.show_interstitial("")
+        self.lyrics_view.set_call(call)
 
     def tick(self) -> None:
         if self.kind is MediaKind.CDG and self.cdg is not None:
@@ -159,14 +173,14 @@ class KaraokeWindow(QWidget):
             if show:
                 self.overlay.follow() if self.overlay.size() != self.size() else None
                 pos = self.player.position()
-                self.overlay.view.set_state(self.cursor.state(pos - self.delay_ms / 1000.0), 0.0)
+                self.overlay.view.set_state(self.cursor.state(pos - self.delay_ms / 1000.0))
             return
         if self.kind is not MediaKind.AUDIO:
             return
         dur = self.player.duration()
         pos = self.player.position()
         state = self.cursor.state(pos - self.delay_ms / 1000.0) if self.cursor.lyrics else EMPTY
-        self.lyrics_view.set_state(state, pos / dur if dur > 0 else 0.0)
+        self.lyrics_view.set_state(state, pos, dur)
 
     def moveEvent(self, ev) -> None:
         super().moveEvent(ev)
@@ -192,8 +206,8 @@ class KaraokeWindow(QWidget):
         super().showEvent(ev)
         self.visibility_changed.emit(True)
 
-    def set_background(self, mode: str, image: str = "") -> None:
-        self.lyrics_view.set_background(mode, image)
+    def set_background(self, image: str = "") -> None:
+        self.lyrics_view.set_background(image)
 
     def set_theme(self, t) -> None:
         self.lyrics_view.set_theme(t)
@@ -230,8 +244,7 @@ class KaraokeWindow(QWidget):
     def keyPressEvent(self, ev: QKeyEvent) -> None:
         k = ev.key()
         if k == Qt.Key_Space:
-            self.player.toggle()
-            self.key_toggle.emit()
+            self.key_toggle.emit()  # ci pensa la console: può essere una pausa, o «si comincia» per chi è stato chiamato
         elif k == Qt.Key_F11:
             self.showNormal() if self.isFullScreen() else self.showFullScreen()
         elif k == Qt.Key_Escape:

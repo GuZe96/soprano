@@ -9,9 +9,10 @@ from karaoke import config, i18n
 from karaoke.i18n import EN, tr
 from karaoke.ui.console import HINT
 from karaoke.ui.downloads_tab import LEGAL, STATUS_TEXT
-from karaoke.ui.lyrics_bg import MODES
 from karaoke.ui.lyrics_view import CASES
+from karaoke.ui.mixer import ECHO, NOISE
 from karaoke.ui.theme import THEMES
+from karaoke.web import guest_page
 from test_ui import make_console
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "karaoke"
@@ -24,7 +25,8 @@ def test_every_text_is_translated():
                 for c in ast.walk(node.args[0]):
                     if isinstance(c, ast.Constant) and isinstance(c.value, str):
                         assert c.value in EN, f"{path.name}:{node.lineno}: {c.value!r}"
-    indirect = {LEGAL, HINT, *STATUS_TEXT.values(), *CASES.values(), *(x for t in THEMES.values() for x in (t.label, t.live, t.after)), *MODES.values()} - {"Aurora"}
+    indirect = {LEGAL, HINT, *STATUS_TEXT.values(), *CASES.values(), *(x for t in THEMES.values() for x in (t.label, t.live, t.after) if x),
+                *guest_page.texts(), *ECHO, *NOISE}
     assert indirect <= EN.keys()
 
 
@@ -44,7 +46,7 @@ def test_tr_and_language_choice(monkeypatch):
 
 def visible_texts(c):
     out = []
-    for root in (c, c.karaoke, c.party):
+    for root in (c, c.karaoke):
         for w in root.findChildren(QLabel) + root.findChildren(QAbstractButton):
             out += [w.text(), w.toolTip()]
         for w in root.findChildren(QComboBox):
@@ -52,19 +54,21 @@ def visible_texts(c):
     return [t for t in out if t]
 
 
-def test_language_button_switches_live_and_back(qtbot, tmp_path):
+def test_language_switches_live_and_back(qtbot, tmp_path):
     c = make_console(qtbot, tmp_path)
+    s = c.library.add_song("Volare", "Domenico Modugno", "audio", "songs/1", "1.mp3")
+    c.library.queue_add(s, "Nonna", 2)
+    c.refresh_library()
+    c.refresh_queue()
     before = visible_texts(c)
     c.search.setText("Brani")  # quello che scrive l'utente non si traduce
-    assert c.lang_btn.text() == "EN"
-    c.lang_btn.click()
-    assert c.settings.language == "en" and c.lang_btn.text() == "IT"
-    assert c.tabs.tabText(0) == "Songs" and c.settings_btn.text() == "Settings" and c.now_card.singer == "No song"
-    assert c.search.text() == "Brani"
+    c.lang_box.setCurrentIndex(c.lang_box.findData("en"))
+    assert c.settings.language == "en" and c.search.text() == "Brani"
+    assert c.f_all.text() == "All 1" and c.settings_btn.text() == "Settings" and c.now_card.caption == "Up next"
     italian_only = {it for it, en in EN.items() if it != en}
     assert not [t for t in visible_texts(c) if t in italian_only]
-    assert c.settings.theme == "Rosso" and c.theme_box.currentText() == "Red jukebox"
-    c.lang_btn.click()
+    assert c.settings.theme == "Rosso" and c.looks.item(0).text() == "Red jukebox"
+    c.lang_box.setCurrentIndex(c.lang_box.findData("it"))
     c.search.clear()
     assert c.settings.language == "it" and visible_texts(c) == before
 

@@ -22,6 +22,7 @@ from karaoke.lyrics.lrc import _WORD_TAG
 from karaoke.lyrics.media import duration, find_lrc, read_text_guess
 
 MAX_VERSIONS = 8  # quanti testi della stessa canzone provare
+TRIED = "[re:Soprano]"  # in fondo a un testo già provato e lasciato com'era: non si riprova a ogni avvio
 _TAGS = re.compile(r"\[[^\]]*\]|<[^>]*>")
 
 
@@ -39,7 +40,10 @@ def lyric_lines(text: str) -> list[str]:
 
 def needs_word_times(media) -> bool:
     lrc = find_lrc(media)
-    return lrc is not None and not _WORD_TAG.search(read_text_guess(lrc))
+    if lrc is None:
+        return False
+    text = read_text_guess(lrc)
+    return TRIED not in text and not _WORD_TAG.search(text)
 
 
 class ProcessingManager(QObject):
@@ -133,11 +137,15 @@ class ProcessingManager(QObject):
         self.event.emit(tr("Sincronizzazione: {}", song.label))
         new, good, total = self.aligner.retime(media, text, lambda: self._others(song, media, text),
                                                lambda t: self.step.emit(song.id, f"{song.label}: {t}"), lambda: self._stop)
-        if not good:
-            return tr("la voce non si distingue abbastanza dalla musica, restano i tempi di riga")
         with lrclib.WRITING:
             if not lrc.exists() or read_text_guess(lrc) != text:
                 return tr("il testo è stato cambiato nel frattempo, lo lascio com'è")
-            lrclib.keep_copy(lrc)
-            lrc.write_text(new, encoding="utf-8")
-        return tr("{} righe su {} ora vanno parola per parola", good, total)
+            if new:
+                lrclib.keep_copy(lrc)
+            elif TRIED not in text:
+                new = f"{text.rstrip()}\n{TRIED}\n"
+            if new:
+                lrc.write_text(new, encoding="utf-8")
+        if not total or not _WORD_TAG.search(new):
+            return tr("la voce non si distingue abbastanza dalla musica, il testo resta com'era")
+        return tr("testo a tempo con la voce, {} righe su {} parola per parola", good, total)

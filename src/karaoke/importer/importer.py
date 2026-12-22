@@ -41,6 +41,10 @@ class ImportReport:
         return ", ".join(parts)
 
 
+_NOISE = re.compile(r"\s*[\(\[][^)\]]*(karaoke|instrumental|official|video|lyrics|testo|audio|remaster|hd|4k)[^)\]]*[\)\]]"
+                    r"|\s*\|.*$|\b(karaoke( version)?|official (music )?video)\b", re.I)
+
+
 def parse_name(stem: str) -> tuple[str, str]:
     """'Artista - Titolo' -> (artista, titolo). Toglie un eventuale numero di traccia iniziale."""
     s = stem.replace("_", " ").strip()
@@ -50,6 +54,12 @@ def parse_name(stem: str) -> tuple[str, str]:
     if len(parts) >= 2:
         return parts[0], " - ".join(parts[1:])
     return "", (parts[0] if parts else s)
+
+
+def guess_names(video_title: str) -> tuple[str, str]:
+    """(artista, titolo) dal nome del video, senza «(Karaoke Version)» e simili. Si controllano prima di scaricare."""
+    clean = _NOISE.sub("", video_title).strip(" -–—_:")
+    return parse_name(clean.replace(" – ", " - ").replace(" — ", " - ") or video_title)
 
 
 def _safe_folder_name(label: str) -> str:

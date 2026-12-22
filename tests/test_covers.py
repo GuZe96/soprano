@@ -79,11 +79,11 @@ def test_covers_in_memory_are_small_and_not_forever(qtbot, tmp_path):
     for name, size in (("quadrata", (600, 600)), ("larga", (640, 360)), ("piccola", (120, 120))):
         (tmp_path / f"{name}.jpg").write_bytes(jpg(*size))
     sizes = [(a.width(), a.height()) for a in (delegates.load_art(str(tmp_path / f"{n}.jpg")) for n in ("quadrata", "larga", "piccola"))]
-    assert sizes == [(300, 300), (533, 300), (120, 120)]
+    assert sizes == [(150, 150), (266, 150), (120, 120)]
     assert delegates.load_art(str(tmp_path / "manca.jpg")) is None and delegates.load_art("") is None
     (tmp_path / "rotta.jpg").write_bytes(b"non e' un'immagine")
     assert delegates.load_art(str(tmp_path / "rotta.jpg")) is None
-    assert delegates._art.cache_info().maxsize * 300 * 300 * 4 < 120e6
+    assert delegates._art.cache_info().maxsize * delegates.ART ** 2 * 4 < 120e6
 
 
 def test_a_strange_answer_does_not_stop_the_search(qtbot):

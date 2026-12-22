@@ -41,6 +41,63 @@ def draw_s(p: QPainter, ink: str, head: str, grow: float = 0.0) -> None:
     p.restore()
 
 
+def draw_mic(p: QPainter, x: float, y: float, k: float, angle: float, ink: str, head: str, button: str) -> None:
+    """Lo stesso microfono in grande, con impugnatura intera e retina: coda in (x, y), testa a 74*k di distanza."""
+    ink, head = QColor(ink), QColor(head)
+    shade = ink.darker(118) if ink.lightness() > 90 else ink.lighter(190) if ink.lightness() else QColor("#3a3a3a")
+    p.save()
+    p.translate(x, y)
+    p.rotate(angle)
+    p.scale(k, k)
+    p.setPen(Qt.NoPen)
+    under = math.cos(math.radians(angle)) >= 0  # l'ombra sta sempre dalla parte di sotto
+    if not under:
+        p.scale(1, -1)
+    p.setBrush(ink)
+    p.drawPolygon([QPointF(0, -4.6), QPointF(57, -8.6), QPointF(57, 8.6), QPointF(0, 4.6)])
+    p.setBrush(shade)
+    p.drawPolygon([QPointF(0, 1.6), QPointF(57, 3.2), QPointF(57, 8.6), QPointF(0, 4.6)])
+    p.setBrush(QColor(button))
+    p.drawRoundedRect(QRectF(35, -3.4, 9, 4), 2, 2)
+    p.setBrush(head.darker(150))
+    p.drawRect(QRectF(59, -9.6, 5, 19.2))
+    p.setBrush(head)
+    p.drawEllipse(QPointF(74, 0), 12.5, 12.5)
+    dark = QPainterPath(QPointF(61.5, 0))
+    dark.arcTo(QRectF(61.5, -12.5, 25, 25), 180, 180)
+    dark.quadTo(74, 11, 61.5, 0)
+    p.setBrush(head.darker(116))
+    p.drawPath(dark)
+    net = QPainterPath()
+    for a in (-21, -14, -5, 5, 14, 21):
+        net.moveTo(74, -12.5)
+        net.quadTo(74 + a, 0, 74, 12.5)
+        net.moveTo(61.5, 0)
+        net.quadTo(74, a, 86.5, 0)
+    p.translate(74, 0)
+    p.rotate(45)
+    p.translate(-74, 0)
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(head.darker(165), 0.65))
+    p.drawPath(net)
+    p.restore()
+
+
+def curls(path: QPainterPath, x: float, y: float, n: int, step: float, r: float, down: bool = False) -> QPointF:
+    """Filo arricciato, come quello del telefono: n spire da (x, y) verso destra (o in giù). Ritorna dove finisce."""
+    for i in range(1, n * 24 + 1):
+        a = i / 24 * 2 * math.pi
+        side, along = r * (1 - math.cos(a)), step * i / 24 + r * math.sin(a) * (1 if down else 0.62)
+        path.lineTo(QPointF(x - side, y + along) if down else QPointF(x + along, y - side))
+    return path.currentPosition()
+
+
+def draw_cable(p: QPainter, path: QPainterPath, color, width: float) -> None:
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(QColor(color), width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.drawPath(path)
+
+
 def draw_mark(p: QPainter, rect: QRectF) -> None:
     """Icona: la S bianca su fondo rosso."""
     p.save()

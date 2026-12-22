@@ -1,14 +1,15 @@
-"""Il disegno delle grafiche diverse dal juke-box: brani, coda, chi canta, miniature. Il juke-box sta in delegates.py e now_card.py."""
+"""Il disegno delle grafiche diverse dal juke-box: brani, coda, chi canta, miniature. Il juke-box sta in song_list.py,
+delegates.py e queue_panel.py."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QIcon, QLinearGradient, QPainter, QPen, QPixmap
+from PySide6.QtGui import QBrush, QColor, QIcon, QLinearGradient, QPainter, QPen, QPixmap
 
 from karaoke.library.covers import norm
 from karaoke.ui.icons import draw_star
-from karaoke.ui.theme import HAND_FONT, Theme, make_font, text_font, title_font
+from karaoke.ui.theme import Theme, fitted, hand_font, text_font, title_font
 
 V = Qt.AlignVCenter
 TAPE_STRIPES = (("#e4572e", "#f2a33a", "#7a3b1d"), ("#1d4f91", "#48a6c9", "#b9dfe8"),
@@ -42,24 +43,6 @@ def initial(title: str) -> str:
 
 def line(p: QPainter, rect: QRectF, text: str, align=Qt.AlignLeft) -> None:
     p.drawText(rect, align | V, p.fontMetrics().elidedText(text, Qt.ElideRight, int(rect.width())))
-
-
-def fit(make, text: str, px: float, max_w: float, low: float = 12) -> QFont:
-    """Il carattere più grande, fino a px, con cui il testo sta nella larghezza."""
-    while True:
-        f = make(max(px, 8))
-        if px <= low or QFontMetricsF(f).horizontalAdvance(text) <= max_w:
-            return f
-        px *= 0.94
-
-
-def hand_font(px: float) -> QFont:
-    return make_font(HAND_FONT, px, True)
-
-
-def singer_font(t: Theme):
-    """Chi canta: scritto a mano su cassette e bigliettini, altrimenti nel carattere dei titoli."""
-    return hand_font if t.look in ("tape", "book") else lambda px: title_font(px, t)
 
 
 def stage_brush(t: Theme, w: float) -> QBrush:
@@ -221,7 +204,7 @@ class QueueStyle:
 
 
 QUEUES = {
-    "juke": QueueStyle("#141414", 2, "#141414", "#141414", "#141414", "#fbfaf3", "#141414", "#5affffff"),
+    "juke": QueueStyle("", 0, "", "", "", "", "", ""),  # il filo: delegates.QueueDelegate
     "tape": QueueStyle("#55595c", 2, "#f6c500", "#ffffff", "#e3e3df", "#f4f1e6", "#191919", "#20ffffff"),
     "tele": QueueStyle("#3b43e0", 2, "#ffff3c", "#ffffff", "#44ffff", "#ffffff", "#0a12b4", "#000000"),
     "post": QueueStyle("#111111", 5, "#111111", "#111111", "#111111", "#ffffff", "#111111", "#5affffff"),
@@ -283,7 +266,7 @@ def _tape_now(p, w, h, t, caption, singer, title, angle) -> None:
         p.drawEllipse(QPointF(mid + dx, shell.bottom() - 17), 6, 6)
     tw = label.width() - 28
     p.setPen(QColor("#16213f"))
-    p.setFont(fit(hand_font, singer, 32, tw, 18))
+    p.setFont(fitted(singer, 32, tw, kind="hand", low=18))
     line(p, QRectF(label.left() + 14, label.top() + 2, tw, 54), singer)
     p.setPen(QColor(t.ink))
     p.setFont(text_font(13, True))
@@ -297,7 +280,7 @@ def _tele_now(p, w, h, t, caption, singer, title, _angle) -> None:
     p.setFont(text_font(20, t=t))
     tw = w - 44
     line(p, QRectF(22, 0, tw, 46), caption.upper())
-    p.setFont(fit(lambda px: title_font(px, t), singer, 64, tw, 22))
+    p.setFont(fitted(singer, 64, tw, t, low=22))
     line(p, QRectF(22, 62, tw, 110), singer)
     p.setPen(QColor(t.muted))
     p.setFont(text_font(20, t=t))
@@ -310,7 +293,7 @@ def _post_now(p, w, h, t, caption, singer, title, _angle) -> None:
     p.setFont(title_font(20, t))
     line(p, QRectF(22, 16, tw, 30), caption)
     name = singer.upper()
-    p.setFont(fit(lambda px: title_font(px, t), name, 104, tw, 26))
+    p.setFont(fitted(name, 104, tw, t, low=26))
     line(p, QRectF(22, 48, tw, 150), name)
     p.fillRect(QRectF(22, 204, tw, 8), QColor(t.ink))
     artist, _, song = title.partition(" - ")
@@ -332,7 +315,7 @@ def _book_now(p, w, h, t, caption, singer, title, _angle) -> None:
     for y in (126, 222):
         p.fillRect(QRectF(x, slip.top() + y, tw, 1), QColor("#8f8220"))
     p.setPen(QColor("#1230a0"))
-    p.setFont(fit(hand_font, singer, 50, tw, 20))
+    p.setFont(fitted(singer, 50, tw, kind="hand", low=20))
     line(p, QRectF(x, slip.top() + 42, tw, 82), singer)
     p.setPen(QColor(t.on_accent))
     p.setFont(text_font(18, True, t))
@@ -358,12 +341,17 @@ def miniature(t: Theme) -> QIcon:
             box(x, y, 36, 24, t.paper)
             box(x, y, 9, 24, t.ink)
             box(x + 9, y + 15, 27, 3, t.accent)
-        box(100, 0, 44, 80, t.side)
-        p.setBrush(QColor("#161616"))
-        p.drawEllipse(QPointF(126, 20), 22, 22)
-        p.setBrush(QColor("#f6c21c"))
-        p.drawEllipse(QPointF(126, 20), 8, 8)
-        box(0, 80, 144, 12, "#d5dadd")
+        box(102, 6, 34, 9, t.on_cab)
+        p.setPen(QPen(QColor(t.on_cab), 3))
+        p.drawLine(QPointF(105, 40), QPointF(105, 80))
+        p.drawLine(QPointF(105, 40), QPointF(126, 28))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(t.side))
+        p.drawEllipse(QPointF(130, 26), 7, 7)
+        for i in range(3):
+            box(112, 42 + 12 * i, 26, 5, t.on_cab)
+        box(0, 80, 144, 12, t.ink)
+        box(6, 82, 14, 8, t.accent)
     elif t.look == "tape":
         box(8, 14, 84, 60, t.well)
         for i in range(5):

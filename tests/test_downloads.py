@@ -299,14 +299,13 @@ class TwoKinds(FakeDownloader):
 
 def test_one_search_gives_karaoke_and_originals(qtbot, lib):
     t = make_tab(qtbot, lib, TwoKinds())
-    t.query.setText("volare")
-    t.query.returnPressed.emit()  # Invio
+    t.find("volare")
     qtbot.waitUntil(lambda: t.results.count() == 1, timeout=5000)
     assert "Karaoke" in t.results.itemWidget(t.results.item(0)).result.title
     t.show_combo.setCurrentIndex(1)  # dagli originali spariscono le basi karaoke
     assert [t.results.itemWidget(t.results.item(i)).result.url for i in range(t.results.count())] == \
         ["https://youtu.be/original1"]
-    t.add_link("https://youtu.be/zzz12345")  # un link: solo quel video, senza scelta
+    t.find("https://youtu.be/zzz12345")  # un link: solo quel video, senza scelta
     qtbot.waitUntil(lambda: t.results.count() == 1 and t.show_combo.isHidden(), timeout=5000)
 
 
@@ -326,8 +325,7 @@ def test_download_asks_names_and_original_gets_lyrics(qtbot, lib, monkeypatch):
         lrclib.LrcResult(2, "Volare", "Domenico Modugno", "", 1, "[00:01.00]Volare", "")])
     d = TwoKinds()
     t = make_tab(qtbot, lib, d)
-    t.query.setText("volare")
-    t.search()
+    t.find("volare")
     qtbot.waitUntil(lambda: t.results.count() == 1, timeout=5000)
     t.show_combo.setCurrentIndex(1)
     t.results.itemWidget(t.results.item(0)).video_btn.click()
@@ -336,6 +334,57 @@ def test_download_asks_names_and_original_gets_lyrics(qtbot, lib, monkeypatch):
     song = lib.search()[0]
     assert lib.media_path(song).with_suffix(".lrc").read_text(encoding="utf-8") == "[00:01.00]Volare"
     assert t.downloads.count() == 1 and t.downloads.itemWidget(t.downloads.item(0)).state.text() == "pronto"
+
+
+def test_words_of_a_link_are_searched_only_for_an_original(qtbot, lib, monkeypatch):
+    """Un link incollato sta sempre nella prima lista: conta il titolo del video, non da che parte è arrivato."""
+    from karaoke.lyrics import lrclib
+    from karaoke.ui.downloads_tab import ConfirmDialog
+    asked = []
+    monkeypatch.setattr(ConfirmDialog, "exec", lambda dlg: QDialog.Accepted)
+    monkeypatch.setattr(lrclib, "search", lambda q: asked.append(q) or [])
+    t = make_tab(qtbot, lib)
+    t.find("https://youtu.be/originale")
+    qtbot.waitUntil(lambda: t.results.count() == 1, timeout=5000)
+    t.results.itemWidget(t.results.item(0)).video_btn.click()
+    qtbot.waitUntil(lambda: bool(asked), timeout=5000)
+
+
+def phone_asks(t, url="https://youtu.be/karaoke1", singer="Teo", phone="10.0.0.2", title="Volare"):
+    t.from_phone(SearchResult("Modugno - Volare (Karaoke Version)", 215, "Basi", url), "Modugno", title, singer, phone)
+
+
+def test_song_asked_by_a_phone_is_downloaded_and_handed_over(qtbot, lib):
+    d = FakeDownloader()
+    d.gate = threading.Event()
+    t = make_tab(qtbot, lib, d)
+    ready = []
+    t.ready_for.connect(lambda sid, who: ready.append((sid, who)))
+    phone_asks(t)
+    phone_asks(t, singer="Marta", phone="10.0.0.3")  # la stessa canzone: si scarica una volta sola
+    qtbot.waitUntil(lambda: bool(d.calls), timeout=5000)
+    (one,), (other,) = t.coming("10.0.0.2"), t.coming("10.0.0.9")
+    assert one["singer"] == "Teo, Marta" and one["mine"] and not other["mine"]
+    t.give_up(one["id"], "10.0.0.9")  # non è sua
+    t.give_up(one["id"], "10.0.0.2")  # Teo rinuncia, ma Marta la aspetta ancora
+    assert t.coming("10.0.0.3")[0]["singer"] == "Marta"
+    d.gate.set()
+    qtbot.waitUntil(lambda: bool(ready), timeout=5000)
+    song = lib.search()[0]
+    assert ready == [(song.id, "Marta")] and len(d.calls) == 1 and not t.coming("10.0.0.3")
+    phone_asks(t)  # adesso è in libreria: niente download, subito in coda
+    assert ready[1:] == [(song.id, "Teo")] and len(d.calls) == 1
+
+
+def test_phone_can_give_up_its_own_download(qtbot, lib):
+    d = FakeDownloader()
+    d.gate = threading.Event()
+    t = make_tab(qtbot, lib, d)
+    phone_asks(t)
+    qtbot.waitUntil(lambda: bool(d.calls), timeout=5000)
+    with qtbot.waitSignal(t.manager.finished_all, timeout=5000):
+        t.give_up(t.coming("10.0.0.2")[0]["id"], "10.0.0.2")
+    assert not lib.search() and not t.coming("10.0.0.2")
 
 
 def test_failed_download_can_be_retried_or_removed(qtbot, lib):

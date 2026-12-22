@@ -179,3 +179,37 @@ def test_rescan_drops_missing_files(lib):
     a = add(lib, "Uno")
     lib.media_path(lib.get(a)).unlink()
     assert lib.rescan() == (0, 1) and lib.count() == 0
+
+
+def test_codes_stay_with_the_song(tmp_path):
+    """Il numero dell'etichetta non cambia aggiungendo brani, togliendoli o rifacendo l'indice dalle cartelle."""
+    def add(lib, artist, title):
+        d = lib.songs_dir / title
+        d.mkdir()
+        (d / "a.mp3").write_bytes(b"x")
+        return lib.add_song(title, artist, "audio", f"songs/{title}", "a.mp3")
+    lib = Library(tmp_path)
+    ids = [add(lib, "Mina", "Uno"), add(lib, "ABBA", "Due"), add(lib, "Mina", "Tre")]
+    assert [lib.get(i).code for i in ids] == [1, 2, 3]
+    lib.remove_song(ids[0])
+    assert lib.get(add(lib, "Zucchero", "Quattro")).code == 4 and lib.by_code(1) is None and lib.by_code(3).title == "Tre"
+    lib.close()
+    (tmp_path / "karaoke.db").unlink()
+    lib = Library(tmp_path)
+    lib.rescan()
+    assert {s.title: s.code for s in lib.search()} == {"Due": 2, "Tre": 3, "Quattro": 4}
+    lib._db.execute("UPDATE songs SET code=0")  # libreria di una versione vecchia: in ordine di artista
+    lib._give_codes()
+    assert {s.title: s.code for s in lib.search()} == {"Due": 1, "Tre": 2, "Quattro": 3}
+
+
+def test_each_singer_keeps_their_tone(tmp_path):
+    lib = Library(tmp_path)
+    sid = lib.add_song("Azzurro", "Adriano", "audio", "songs/x", "a.mp3")
+    lib.queue_set_tone(lib.queue_add(sid, "Zio Piero"), -2)
+    lib.queue_clear()
+    for name in ("zio piero ", "Marta", ""):
+        lib.queue_add(sid, name)
+    assert [q.tone for q in lib.queue_list()] == [-2, 0, 0]
+    lib.remove_song(sid)
+    lib.remember_tone(sid, "Marta", 3)  # brano tolto nel frattempo: niente errore

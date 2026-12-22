@@ -15,6 +15,7 @@ import tempfile
 import threading
 import urllib.request
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
@@ -30,6 +31,12 @@ PACKAGES = ("yt_dlp", "yt_dlp_ejs")
 UPDATED = "yt-dlp-"  # + versione: cartella accanto a FFmpeg, scritta da «Aggiorna downloader» quando si usa l'exe
 _loading = threading.Lock()
 YT_URL = re.compile(r"^(https?://)?(www\.|m\.|music\.)?(youtube\.com|youtu\.be)/\S+$", re.I)
+NOT_ORIGINAL = re.compile(r"karaoke|instrumental|strumentale|backing track", re.I)
+
+
+def thumb_url(url: str) -> str:
+    m = re.search(r"(?:v=|youtu\.be/|shorts/)([\w-]{6,})", url)
+    return f"https://i.ytimg.com/vi/{m.group(1)}/mqdefault.jpg" if m else ""
 
 
 def is_youtube_url(text: str) -> bool:
@@ -65,6 +72,17 @@ class Downloader(Protocol):
     def download(self, url: str, dest_dir: Path, base_name: str,
                  progress: Callable[[float, str], None], cancelled: Callable[[], bool],
                  fmt: str = "video", height: int = 0) -> Path: ...
+
+
+def find_versions(downloader: Downloader, text: str) -> dict[str, list[SearchResult]]:
+    """Versioni karaoke e originali di un titolo, o il solo video di un link."""
+    if is_youtube_url(text):
+        return {"karaoke": [downloader.info(text)], "original": []}
+    with ThreadPoolExecutor(2) as pool:  # le due ricerche partono insieme
+        k, o = pool.submit(downloader.search, f"{text} karaoke"), pool.submit(downloader.search, text)
+        basi = k.result()  # YouTube ci mette anche video normali: se ci sono basi vere, solo quelle
+        return {"karaoke": [r for r in basi if NOT_ORIGINAL.search(r.title)] or basi,
+                "original": [r for r in o.result() if not NOT_ORIGINAL.search(r.title)]}
 
 
 def video_format(height: int = 0) -> str:

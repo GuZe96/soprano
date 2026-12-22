@@ -29,7 +29,14 @@ CREATE TABLE IF NOT EXISTS songs (
     kind TEXT NOT NULL,
     folder TEXT NOT NULL,
     media TEXT NOT NULL,
-    added REAL NOT NULL
+    added REAL NOT NULL,
+    code INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS tones (
+    song_id INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+    singer TEXT NOT NULL,
+    tone INTEGER NOT NULL,
+    PRIMARY KEY (song_id, singer)
 );
 CREATE TABLE IF NOT EXISTS queue (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -66,6 +73,33 @@ def make_key(artist: str, title: str) -> str:
     return _letters(f"{artist} {title}") or f"{artist} {title}".strip()  # titoli di soli simboli
 
 
+def artist_key(artist: str) -> str:
+    """Per ordinare e mettere insieme i brani di un artista, in ogni alfabeto e senza le parentesi."""
+    return _letters(re.sub(r"\(.*?\)|\[.*?\]", "", artist)) or _letters(artist)
+
+
+_CODE = re.compile(r"([A-Z]{1,2})([1-9])")
+
+
+def song_code(number: int) -> str:
+    """Codice dell'etichetta, come sui juke-box: A1…A9, B1…"""
+    n, digit = divmod(number - 1, 9)
+    letters = chr(65 + n % 26)
+    if n >= 26:  # shortcut: i codici si ripetono oltre 6318 brani aggiunti, poi servono tre lettere
+        letters = chr(65 + (n // 26 - 1) % 26) + letters
+    return f"{letters}{digit + 1}"
+
+
+def code_number(code: str) -> int | None:
+    m = _CODE.fullmatch(code.strip().upper())
+    if not m:
+        return None
+    n = 0
+    for ch in m.group(1):
+        n = n * 26 + ord(ch) - 64
+    return (n - 1) * 9 + int(m.group(2))
+
+
 @dataclass(frozen=True)
 class Song:
     id: int
@@ -79,6 +113,7 @@ class Song:
     folder: str  # relativo alla libreria
     media: str  # file principale, relativo a `folder`
     added: float
+    code: int = 0  # numero dell'etichetta (A1, A2…): dato una volta sola, resta anche se la libreria cambia PC
 
     @property
     def label(self) -> str:
@@ -135,14 +170,23 @@ class Library:
             raise sqlite3.DatabaseError(state)
         self._db.execute("PRAGMA foreign_keys = ON")
         self._db.executescript(_SCHEMA)
-        cols = {r[1] for r in self._db.execute("PRAGMA table_info(wishlist)")}
-        for col, ddl in (("fmt", "TEXT NOT NULL DEFAULT 'video'"), ("height", "INTEGER NOT NULL DEFAULT 0")):
-            if col not in cols:  # librerie create prima dell'opzione video/mp3
-                self._db.execute(f"ALTER TABLE wishlist ADD COLUMN {col} {ddl}")
+        for table, col, ddl in (("wishlist", "fmt", "TEXT NOT NULL DEFAULT 'video'"),  # librerie create prima
+                                ("wishlist", "height", "INTEGER NOT NULL DEFAULT 0"), ("songs", "code", "INTEGER NOT NULL DEFAULT 0")):
+            if col not in {r[1] for r in self._db.execute(f"PRAGMA table_info({table})")}:
+                self._db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
         for table in ("songs", "wishlist"):  # fino alla 1.3.2 le chiavi avevano solo le lettere dalla a alla z
             for r in self._db.execute(f"SELECT id, key, artist, title FROM {table}").fetchall():
                 if (key := make_key(r["artist"], r["title"])) != r["key"]:
                     self._db.execute(f"UPDATE OR IGNORE {table} SET key=? WHERE id=?", (key, r["id"]))
+        self._db.commit()
+        self._give_codes()
+
+    def _give_codes(self) -> None:
+        """I brani senza numero di etichetta ne prendono uno, in ordine di artista: due dello stesso stanno vicini."""
+        for s in self.search():
+            if not s.code:
+                self._db.execute("UPDATE songs SET code=(SELECT MAX(code) + 1 FROM songs) WHERE id=?", (s.id,))
+                self._write_meta(self.get(s.id))
         self._db.commit()
 
     def _put_aside(self) -> Path:
@@ -164,7 +208,7 @@ class Library:
     @staticmethod
     def _song(r: sqlite3.Row) -> Song:
         return Song(r["id"], r["key"], r["title"], r["artist"], r["genre"], r["language"],
-                    bool(r["favorite"]), r["kind"], r["folder"], r["media"], r["added"])
+                    bool(r["favorite"]), r["kind"], r["folder"], r["media"], r["added"], r["code"])
 
     def media_path(self, song: Song) -> Path:
         return self.root / song.folder / song.media
@@ -181,8 +225,8 @@ class Library:
             if self.has_key(key):
                 return None
             cur = self._db.execute(
-                "INSERT INTO songs(key,title,artist,genre,language,favorite,kind,folder,media,added)"
-                " VALUES(?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO songs(key,title,artist,genre,language,favorite,kind,folder,media,added,code)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(code),0) + 1 FROM songs))",
                 (key, title, artist, genre, language, int(favorite), kind, folder, media, time.time()))
             self._db.commit()
             sid = cur.lastrowid
@@ -192,6 +236,11 @@ class Library:
     def get(self, song_id: int) -> Song | None:
         with self._lock:
             r = self._db.execute("SELECT * FROM songs WHERE id=?", (song_id,)).fetchone()
+        return self._song(r) if r else None
+
+    def by_code(self, code: int) -> Song | None:
+        with self._lock:
+            r = self._db.execute("SELECT * FROM songs WHERE code=?", (code,)).fetchone()
         return self._song(r) if r else None
 
     def find(self, artist: str, title: str) -> Song | None:
@@ -261,7 +310,7 @@ class Library:
         if s is None:
             return
         meta = {"title": s.title, "artist": s.artist, "genre": s.genre, "language": s.language,
-                "favorite": s.favorite, "kind": s.kind, "media": s.media, "added": s.added}
+                "favorite": s.favorite, "kind": s.kind, "media": s.media, "added": s.added, "code": s.code}
         try:
             (self.root / s.folder / META_NAME).write_text(json.dumps(meta, ensure_ascii=False, indent=1),
                                                           encoding="utf-8")
@@ -290,16 +339,20 @@ class Library:
                     key = make_key(m.get("artist", ""), m["title"])
                     if self.has_key(key):
                         continue
+                    code = m.get("code")
+                    if not isinstance(code, int) or code < 1 or self.by_code(code):  # due librerie messe insieme
+                        code = 0
                     self._db.execute(
-                        "INSERT INTO songs(key,title,artist,genre,language,favorite,kind,folder,media,added)"
-                        " VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        "INSERT INTO songs(key,title,artist,genre,language,favorite,kind,folder,media,added,code)"
+                        " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                         (key, m["title"], m.get("artist", ""), m.get("genre", ""), m.get("language", ""),
                          int(bool(m.get("favorite"))), m.get("kind", "audio"), rel, media,
-                         m.get("added", time.time())))
+                         m.get("added", time.time()), code))
                     added += 1
                 except (OSError, ValueError, KeyError, TypeError):
                     continue
             self._db.commit()
+            self._give_codes()
         return added, removed
 
     # ---------- lista "Da scaricare" ----------
@@ -361,9 +414,12 @@ class Library:
         s = self.get(r["song_id"])
         return QueueItem(r["id"], s, r["singer"], r["tone"]) if s else None
 
-    def queue_add(self, song_id: int, singer: str = "", tone: int = 0, first: bool = False) -> int:
-        """In fondo alla coda, o davanti a tutti con `first`."""
+    def queue_add(self, song_id: int, singer: str = "", tone: int | None = None, first: bool = False) -> int:
+        """In fondo alla coda, o davanti a tutti con `first`. Senza tono: quello dell'ultima volta di questa persona."""
         with self._lock:
+            if tone is None:
+                r = self._db.execute("SELECT tone FROM tones WHERE song_id=? AND singer=?", (song_id, _letters(singer))).fetchone()
+                tone = r["tone"] if r else 0
             pos = "COALESCE(MIN(pos),0) - 1" if first else "COALESCE(MAX(pos),0) + 1"
             pos = self._db.execute(f"SELECT {pos} FROM queue").fetchone()[0]
             cur = self._db.execute("INSERT INTO queue(song_id,singer,tone,pos) VALUES(?,?,?,?)",
@@ -377,8 +433,18 @@ class Library:
         return [i for i in (self._item(r) for r in rows) if i]
 
     def queue_set_tone(self, item_id: int, tone: int) -> None:
+        tone = max(-12, min(12, int(tone)))
         with self._lock:
-            self._db.execute("UPDATE queue SET tone=? WHERE id=?", (max(-12, min(12, int(tone))), item_id))
+            self._db.execute("UPDATE queue SET tone=? WHERE id=?", (tone, item_id))
+            if r := self._db.execute("SELECT song_id, singer FROM queue WHERE id=?", (item_id,)).fetchone():
+                self.remember_tone(r["song_id"], r["singer"], tone)
+            self._db.commit()
+
+    def remember_tone(self, song_id: int, singer: str, tone: int) -> None:
+        """Vale dalla prossima volta che questa persona canta questo brano."""
+        with self._lock:
+            self._db.execute("INSERT OR REPLACE INTO tones(song_id,singer,tone) SELECT id,?,? FROM songs WHERE id=?",
+                             (_letters(singer), tone, song_id))
             self._db.commit()
 
     def queue_remove(self, item_id: int) -> None:
