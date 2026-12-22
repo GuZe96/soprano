@@ -38,6 +38,9 @@ def test_requires_token_and_serves_page(srv):
     assert _call(base + "/api/songs?k=sbagliato")[0] == 403
     code, body = _call(base + f"/?k={s.token}")
     assert code == 200 and b"Soprano" in body and b"@@" not in body
+    text = body.decode()
+    assert text.index('id="q"') < text.index('id="queue"') < text.index('id="list"')  # sotto 60 brani la coda non la vedeva nessuno
+    assert "Nessun brano trovato" in text
 
 
 def test_search_and_add_to_queue_with_limits(srv, qtbot):

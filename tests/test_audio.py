@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from karaoke.audio.devices import DeviceInfo, make_test_tone, mic_inputs
+from karaoke.audio.devices import DeviceInfo, make_test_tone, mic_inputs, same_cable
 from karaoke.audio.effects import MicProcessor
 from karaoke.audio.mic_engine import DriftBuffer, Mic, MicEngine
 
@@ -213,17 +213,78 @@ def test_gate_off_passes_quiet_noise():
     assert np.abs(run(p, noise(4800, 0.0004), 10)).max() > 0.002
 
 
-def test_feedback_suppressor_kills_a_persistent_howl():
-    t = np.arange(4800)
+def held_note(f0, seconds, level=0.25):
+    """Una nota tenuta e ferma, come la canta una voce: una fila di armoniche con le più forti intorno a 700 e 1200 Hz."""
+    t = np.arange(int(seconds * SR)) / SR
+    x = sum((1 / k + 1 / (1 + ((k * f0 - 700) / 90) ** 2) + 0.6 / (1 + ((k * f0 - 1200) / 110) ** 2)) * np.sin(2 * np.pi * k * f0 * t)
+            for k in range(1, 20))
+    return (level * x / np.abs(x).max()).astype(np.float32)
+
+
+def in_a_room(p, voice, n=480):
+    """Il microfono sente la voce e, 10 ms dopo, quello che esce dalle casse: la stanza rinforza i 2500 Hz, e senza filtro fischia.
+    Ritorna l'uscita e quanti tagli erano accesi a ogni blocco."""
+    t = np.arange(960) / SR
+    h = np.exp(-t / 0.003) * np.sin(2 * np.pi * 2500 * t)
+    h *= 0.8 / np.abs(np.fft.rfft(h, 1 << 15)).max()
+    back, out, lit = np.zeros(n + len(h)), [], []
+    for i in range(0, len(voice) - n + 1, n):
+        y = p.process(np.clip(voice[i:i + n] + back[:n], -1, 1).astype(np.float32)[:, None])[:, 0]
+        back = np.concatenate([back[n:], np.zeros(n)])
+        back[:n + len(h) - 1] += np.convolve(y, h)
+        out.append(y)
+        lit.append(sum(1 for f in p._fb._freqs if f))
+    return np.concatenate(out), lit
+
+
+def howl_at_2500(x):
+    spec = np.abs(np.fft.rfft(x[-SR // 2:] * np.hanning(SR // 2))) / SR * 8
+    return spec[2500 // 2 - 60:2500 // 2 + 60].max()
+
+
+def test_howl_from_the_speakers_is_cut_and_the_cut_does_not_stay_forever():
+    hiss = (1e-3 * np.random.default_rng(1).standard_normal(SR * 3)).astype(np.float32)
+    assert howl_at_2500(in_a_room(MicProcessor(SR, 1.0, 0.0), hiss)[0]) > 0.2
     p = MicProcessor(SR, 1.0, 0.0, feedback=True)
-    howl = lambda off: (0.3 * np.sin(2 * np.pi * 2500 * (t + off) / SR)).astype(np.float32)[:, None]  # noqa: E731
-    first = np.abs(p.process(howl(0))).max()
-    for i in range(1, 12):
-        out = p.process(howl(i * 4800))
-    assert first > 0.2 and np.abs(out[-2000:]).max() < 0.1
+    out, lit = in_a_room(p, hiss)
+    assert howl_at_2500(out) < 0.01 and lit[-1] == 1
+    for _ in range(12 * SR // 4800):
+        p.process(np.zeros((4800, 1), np.float32))
+    assert not any(p._fb._freqs) and all(f.gain_db == 0 for f in p._fb.filters)
+
+
+def test_howl_under_a_voice_is_cut():
+    p = MicProcessor(SR, 1.0, 0.0, feedback=True)
+    voice = np.concatenate([held_note(f0, 1.5, 0.05) for f0 in (262, 330, 294)])
+    assert howl_at_2500(in_a_room(MicProcessor(SR, 1.0, 0.0), voice)[0]) > 0.2
+    assert howl_at_2500(in_a_room(p, voice)[0]) < 0.02
+
+
+@pytest.mark.parametrize("f0", [262, 440, 660])
+def test_a_held_note_is_not_a_howl(f0):
+    """Prima la nota restava tagliata di 24 dB per sempre: adesso solo per l'attimo che serve a capire che non è un fischio."""
+    p, cut = MicProcessor(SR, 1.0, 0.0, feedback=True), 0
+    note = held_note(f0, 3)
+    for i in range(0, len(note) - 479, 480):
+        p.process(note[i:i + 480, None])
+        cut += any(p._fb._freqs)
+    assert cut * 0.01 < 0.4 and not any(p._fb._freqs)
 
 
 def test_feedback_leaves_normal_voice_range_alone():
     p = MicProcessor(SR, 1.0, 0.0, feedback=True)
     out = run(p, noise(4800, 0.1), 12)  # rumore largo: nessun picco stretto
     assert np.abs(out).max() > 0.1 and p._fb._freqs == [0.0] * 6
+
+
+@pytest.mark.parametrize("mic,out,same", [
+    ("CABLE Output (VB-Audio Virtual Cable)", "CABLE Input (VB-Audio Virtual Cable)", True),
+    ("CABLE Output (VB-Audio Virtual Cable) · ch 2", "CABLE In 16ch (VB-Audio Virtual Cable)", True),
+    ("Line 1 (Virtual Audio Cable)", "Line 1 (Virtual Audio Cable)", True),
+    ("Line 1 (Virtual Audio Cable)", "Line 2 (Virtual Audio Cable)", False),
+    ("CABLE-A Output (VB-Audio Cable A)", "CABLE-B Input (VB-Audio Cable B)", False),
+    ("CABLE Output (VB-Audio Virtual Cable)", "Altoparlanti (Realtek(R) Audio)", False),
+    ("Cuffie (Logitech USB Headset)", "Cuffie (Logitech USB Headset)", False),  # cuffie con microfono: non è un anello
+    ("", "", False), ("CABLE Output (VB-Audio Virtual Cable)", None, False)])
+def test_same_cable_is_never_both_mic_and_speaker(mic, out, same):
+    assert same_cable(mic, out) is same

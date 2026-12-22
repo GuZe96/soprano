@@ -58,6 +58,8 @@ def duration(path: str | Path) -> float:
 
 def read_text_guess(path: Path) -> str:
     raw = path.read_bytes()
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):  # «Unicode» del Blocco note
+        return raw.decode("utf-16", errors="replace")
     for enc in ("utf-8-sig", "cp1252"):
         try:
             return raw.decode(enc)

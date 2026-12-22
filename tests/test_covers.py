@@ -6,8 +6,8 @@ from PySide6.QtGui import QImage
 from karaoke.library import covers
 
 
-def jpg(size=800):
-    img = QImage(size, size, QImage.Format_RGB32)
+def jpg(size=800, height=None):
+    img = QImage(size, height or size, QImage.Format_RGB32)
     img.fill(0xff3366)
     data = QByteArray()
     buf = QBuffer(data)
@@ -72,3 +72,36 @@ def test_cover_dialog_returns_chosen_image(qtbot):
     with qtbot.waitSignal(dlg.accepted):
         dlg.use_selected()
     assert dlg.data == b"u2"
+
+
+def test_covers_in_memory_are_small_and_not_forever(qtbot, tmp_path):
+    from karaoke.ui import delegates
+    for name, size in (("quadrata", (600, 600)), ("larga", (640, 360)), ("piccola", (120, 120))):
+        (tmp_path / f"{name}.jpg").write_bytes(jpg(*size))
+    sizes = [(a.width(), a.height()) for a in (delegates.load_art(str(tmp_path / f"{n}.jpg")) for n in ("quadrata", "larga", "piccola"))]
+    assert sizes == [(300, 300), (533, 300), (120, 120)]
+    assert delegates.load_art(str(tmp_path / "manca.jpg")) is None and delegates.load_art("") is None
+    (tmp_path / "rotta.jpg").write_bytes(b"non e' un'immagine")
+    assert delegates.load_art(str(tmp_path / "rotta.jpg")) is None
+    assert delegates._art.cache_info().maxsize * 300 * 300 * 4 < 120e6
+
+
+def test_a_strange_answer_does_not_stop_the_search(qtbot):
+    """Una risposta tagliata a metà non è un errore di rete: si salta quel brano e la ricerca resta utilizzabile."""
+    from http.client import IncompleteRead
+    from types import SimpleNamespace
+
+    from karaoke.jobs.covers import CoverFetcher
+
+    class Finder(CoverFetcher):
+        pause = 0
+
+        def _find(self, song):
+            if song.id == 1:
+                raise IncompleteRead(b"")
+            return True
+    finder = Finder(None)
+    for _ in range(2):
+        with qtbot.waitSignal(finder.finished, timeout=3000) as told:
+            finder.fetch([SimpleNamespace(id=1), SimpleNamespace(id=2)])
+        assert told.args == ["Copertine: 1 trovate, 1 non trovate."]

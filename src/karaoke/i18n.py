@@ -7,6 +7,7 @@ from __future__ import annotations
 
 LANGUAGES = {"it": "Italiano", "en": "English"}
 _lang = "it"
+_qt = None  # (lingua, QTranslator) dei testi di Qt
 
 
 def system_language() -> str:
@@ -18,7 +19,26 @@ def set_language(code: str) -> str:
     """Vuoto o sconosciuto = lingua di Windows (inglese se non è l'italiano)."""
     global _lang
     _lang = code if code in LANGUAGES else system_language()
+    _translate_qt()
     return _lang
+
+
+def _translate_qt() -> None:
+    """I pulsanti standard di Qt («Annulla», «Salva»…), che da soli sono in inglese."""
+    global _qt
+    from pathlib import Path
+
+    import PySide6
+    from PySide6.QtCore import QCoreApplication, QTranslator
+    app = QCoreApplication.instance()
+    if app is None or (_qt is not None and _qt[0] == _lang):
+        return
+    if _qt is not None:
+        app.removeTranslator(_qt[1])
+    words = QTranslator()
+    if words.load(f"qtbase_{_lang}.qm", str(Path(PySide6.__file__).parent / "translations")):
+        app.installTranslator(words)
+    _qt = (_lang, words)
 
 
 def language() -> str:
@@ -116,6 +136,9 @@ EN: dict[str, str] = {
     "La coda è finita.\nAggiungi altri brani!": "The queue is empty.\nAdd more songs!",
     "File mancante: {}": "Missing file: {}",
     "File mancante.": "Missing file.",
+    "{}: il file è rovinato, non si può suonare.": "{}: the file is damaged and can't be played.",
+    "L'uscita della musica non risponde: controllala in Impostazioni, «Dispositivi».":
+        "The music output is not answering: check it in Settings, “Devices”.",
     "Scegli un brano": "Choose a song",
     "Brano": "Song",
     "Formato non supportato o file mancante.": "Unsupported format or missing file.",
@@ -209,6 +232,17 @@ EN: dict[str, str] = {
         "Microphones not connected: {}. Plug them in and restart Soprano.",
     "Microfono non avviato: {}": "Microphone not started: {}",
     "Microfono spento": "Microphone off",
+    "Per cantare al microfono sceglilo in Impostazioni, «Dispositivi».": "To sing with a microphone, choose it in Settings, “Devices”.",
+    "{}: è lo stesso cavo virtuale dell'uscita microfoni, farebbe un fischio fortissimo. Resta spento.":
+        "{}: this is the same virtual cable as the microphone output, it would howl very loudly. It stays off.",
+    "Uscita scelta (non collegata)": "Chosen output (not connected)",
+    "Schermo del karaoke": "Karaoke screen",
+    "Automatico (il secondo schermo)": "Automatic (the second screen)",
+    "Schermo scelto (non collegato)": "Chosen screen (not connected)",
+    "L'uscita della musica scelta non è collegata: uso quella predefinita.":
+        "The chosen music output is not connected: using the default one.",
+    "Le impostazioni erano rovinate: si riparte da quelle iniziali. Quelle di prima sono in {}":
+        "The settings were damaged: starting again from the initial ones. The old ones are in {}",
     "Modo mixer: solo musica": "Mixer mode: music only",
     "Prova audio non riuscita: {}": "Sound test failed: {}",
     "Musica": "Music",
@@ -224,13 +258,19 @@ EN: dict[str, str] = {
     "Importazione {}/{}: {}": "Importing {}/{}: {}",
     "già presente: {}": "already there: {}",
     "{} importati": "{} imported",
+    "{} testi aggiunti": "{} lyrics added",
     "{} già presenti": "{} already there",
     "{} ignorati": "{} skipped",
     "{} errori": "{} errors",
     "ZIP troppo grande": "ZIP too large",
+    "ZIP protetto da password": "ZIP protected by a password",
     "{}: non trovato": "{}: not found",
     # copertine
     "Tutti i brani hanno già la copertina.": "Every song already has a cover.",
+    "Cerca testi mancanti": "Find missing lyrics",
+    "Cerco {} testi…": "Looking for {} lyrics…",
+    "Tutti i brani hanno già il testo.": "Every song already has its lyrics.",
+    "Testi: {} trovati, {} non trovati.": "Lyrics: {} found, {} not found.",
     "Cerco {} copertine…": "Looking for {} covers…",
     "Non riesco a usare questa immagine.": "This image can't be used.",
     "Ricerca interrotta: nessuna connessione o servizio occupato, riprova più tardi.":
@@ -307,6 +347,8 @@ EN: dict[str, str] = {
     "Chiudi": "Close",
     "Editor dei tempi": "Timing editor",
     "Salvare le modifiche?": "Save the changes?",
+    "Svuoto la coda? Brani in attesa: {}": "Empty the queue? Songs waiting: {}",
+    "Il brano in corso si ferma. Apro lo stesso l'editor?": "The song that is playing will stop. Open the editor anyway?",
     # trova online
     "in coda": "queued",
     "in corso": "downloading",
@@ -355,7 +397,10 @@ EN: dict[str, str] = {
     "{}: testo senza tempi, serve «Sincronizza testo…».": "{}: lyrics without timing, use “Sync lyrics…”.",
     "Browser interno non disponibile: {}": "Built-in browser not available: {}",
     "Aggiorno il downloader…": "Updating the downloader…",
-    "Downloader aggiornato (yt-dlp {}).": "Downloader updated (yt-dlp {}).",
+    "Downloader aggiornato (yt-dlp {}): vale dalla prossima apertura di Soprano.":
+        "Downloader updated (yt-dlp {}): it will be used the next time you open Soprano.",
+    "Il downloader è già l'ultimo (yt-dlp {}).": "The downloader is already the latest (yt-dlp {}).",
+    "Per il downloader nuovo serve una versione più recente di Soprano.": "The new downloader needs a newer version of Soprano.",
     "Nessuna connessione a internet (o il sito non risponde).": "No internet connection (or the site is not answering).",
     "Il video non è più disponibile.": "The video is no longer available.",
     "Il video richiede l'accesso per l'età: non si può scaricare.": "The video is age-restricted: it can't be downloaded.",
@@ -365,7 +410,8 @@ EN: dict[str, str] = {
     "Motore JavaScript (Deno) mancante o downloader da aggiornare: usa «Aggiorna downloader».":
         "JavaScript engine (Deno) missing or downloader out of date: use “Update downloader”.",
     "Indirizzo non supportato.": "Unsupported address.",
-    "Il sito ha rifiutato la richiesta: riprova più tardi.": "The site refused the request: try again later.",
+    "Il sito ha rifiutato la richiesta: riprova più tardi, o usa «Aggiorna downloader».":
+        "The site refused the request: try again later, or use “Update downloader”.",
     "Spazio su disco esaurito.": "The disk is full.",
     "Download non riuscito: {}": "Download failed: {}",
     ", ancora {} s": ", {} s left",
@@ -395,7 +441,9 @@ EN: dict[str, str] = {
         "Refused “{}”: unsupported format (only video, audio, LRC, CDG, ZIP).",
     "Scarico «{}»…": "Downloading “{}”…",
     "Download di «{}» non riuscito.": "Download of “{}” failed.",
-    "«{}»: importati {}, doppioni {}, errori {}.": "“{}”: {} imported, {} duplicates, {} errors.",
+    "Importo «{}»…": "Importing “{}”…",
+    "«{}» tenuto da parte: entra in libreria quando scarichi qui il suo brano.":
+        "“{}” set aside: it goes into the library when you download its song here.",
     # finestra karaoke
     "Scegli un brano dalla console": "Choose a song to start",
     "File non supportato o mancante:\n{}": "Unsupported or missing file:\n{}",
@@ -428,6 +476,11 @@ EN: dict[str, str] = {
     "Richiesta non valida": "Invalid request",
     "Piano, un brano alla volta!": "Easy, one song at a time!",
     "La coda è piena.": "The queue is full.",
+    "Nessun brano trovato": "No songs found",
+    "Ce ne sono altri: scrivi cosa cerchi": "There are more: type what you are looking for",
+    "Nessuno: tocca a te!": "Nobody yet: your turn!",
+    "Mostra tutta la coda": "Show the whole queue",
+    "Mostra meno": "Show less",
     "Brano non trovato": "Song not found",
     "Dal cellulare: {} ha messo in coda {}": "From a phone: {} added {}",
     "Nessuna porta libera ({})": "No free port ({})",
@@ -443,6 +496,16 @@ EN: dict[str, str] = {
     "Preparo Soprano: scarico i programmi per video e musica ({} MB). Succede solo la prima volta.":
         "Getting Soprano ready: downloading the video and music programs ({} MB). This only happens once.",
     "Esci": "Quit",
+    "Non riesco ad aprire la cartella dei brani:\n{}\n\n{}": "The songs folder can't be opened:\n{}\n\n{}",
+    "Se è su un disco esterno o di rete, collegalo e premi «Riprova».":
+        "If it is on an external or network drive, connect it and press “Retry”.",
+    "Scegli un'altra cartella…": "Choose another folder…",
+    "Cartella dei brani": "Songs folder",
+    "Cambia cartella dei brani…": "Change the songs folder…",
+    "Cartella nuova dalla prossima apertura di Soprano. I brani di adesso restano in {}":
+        "New folder from the next time you open Soprano. The current songs stay in {}",
+    "L'elenco dei brani era rovinato: l'ho rifatto dalle cartelle ({} brani). Quello di prima è in {}":
+        "The list of songs was damaged: it was rebuilt from the folders ({} songs). The old one is in {}",
     "Il file scaricato non è quello atteso: riprova.": "The downloaded file is not the expected one: try again.",
     "Scarico la versione {}: {}%": "Downloading version {}: {}%",
     "Aggiorna alla versione {}": "Update to version {}",

@@ -55,10 +55,15 @@ CREATE TABLE IF NOT EXISTS wishlist (
 TODO, QUEUED, RUNNING, DONE, ERROR = "todo", "queued", "running", "done", "error"
 
 
-def make_key(artist: str, title: str) -> str:
-    s = unicodedata.normalize("NFKD", f"{artist} {title}")
+def _letters(text: str) -> str:
+    """Solo lettere e numeri di qualunque alfabeto, minuscoli e senza accenti."""
+    s = unicodedata.normalize("NFKD", text)
     s = "".join(c for c in s if not unicodedata.combining(c)).lower()
-    return re.sub(r"[^a-z0-9]+", "", s)
+    return re.sub(r"[\W_]+", "", s)
+
+
+def make_key(artist: str, title: str) -> str:
+    return _letters(f"{artist} {title}") or f"{artist} {title}".strip()  # titoli di soli simboli
 
 
 @dataclass(frozen=True)
@@ -113,15 +118,43 @@ class Library:
         self.songs_dir = self.root / SONGS_DIR
         self.songs_dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self.broken: Path | None = None  # indice rovinato, messo da parte: rescan() lo rifà dalle cartelle dei brani
+        try:
+            self._open()
+        except sqlite3.OperationalError:  # file occupato o non scrivibile: non è rovinato
+            raise
+        except sqlite3.DatabaseError:
+            self._db.close()
+            self.broken = self._put_aside()
+            self._open()
+
+    def _open(self) -> None:
         self._db = sqlite3.connect(self.root / DB_NAME, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
+        if (state := self._db.execute("PRAGMA quick_check(1)").fetchone()[0]) != "ok":
+            raise sqlite3.DatabaseError(state)
         self._db.execute("PRAGMA foreign_keys = ON")
         self._db.executescript(_SCHEMA)
         cols = {r[1] for r in self._db.execute("PRAGMA table_info(wishlist)")}
         for col, ddl in (("fmt", "TEXT NOT NULL DEFAULT 'video'"), ("height", "INTEGER NOT NULL DEFAULT 0")):
             if col not in cols:  # librerie create prima dell'opzione video/mp3
                 self._db.execute(f"ALTER TABLE wishlist ADD COLUMN {col} {ddl}")
+        for table in ("songs", "wishlist"):  # fino alla 1.3.2 le chiavi avevano solo le lettere dalla a alla z
+            for r in self._db.execute(f"SELECT id, key, artist, title FROM {table}").fetchall():
+                if (key := make_key(r["artist"], r["title"])) != r["key"]:
+                    self._db.execute(f"UPDATE OR IGNORE {table} SET key=? WHERE id=?", (key, r["id"]))
         self._db.commit()
+
+    def _put_aside(self) -> Path:
+        n, aside = 1, self.root / f"{DB_NAME}.rovinato"
+        while aside.exists():
+            n += 1
+            aside = self.root / f"{DB_NAME}.rovinato{n}"
+        (self.root / DB_NAME).rename(aside)
+        journal = self.root / f"{DB_NAME}-journal"
+        if journal.exists():  # è del vecchio indice: SQLite lo applicherebbe a quello nuovo
+            journal.rename(f"{aside}-journal")
+        return aside
 
     def close(self) -> None:
         with self._lock:
@@ -161,12 +194,17 @@ class Library:
             r = self._db.execute("SELECT * FROM songs WHERE id=?", (song_id,)).fetchone()
         return self._song(r) if r else None
 
+    def find(self, artist: str, title: str) -> Song | None:
+        with self._lock:
+            r = self._db.execute("SELECT * FROM songs WHERE key=?", (make_key(artist, title),)).fetchone()
+        return self._song(r) if r else None
+
     def search(self, text: str = "", artist: str = "", genre: str = "", language: str = "",
                favorites_only: bool = False) -> list[Song]:
         sql, args = "SELECT * FROM songs WHERE 1=1", []
-        for word in text.split():
-            sql += " AND (title LIKE ? OR artist LIKE ?)"
-            args += [f"%{word}%", f"%{word}%"]
+        for word in filter(None, map(_letters, text.split())):
+            sql += " AND key LIKE ?"  # la chiave è già senza accenti, maiuscole e punteggiatura
+            args.append(f"%{word}%")
         for col, val in (("artist", artist), ("genre", genre), ("language", language)):
             if val:
                 sql += f" AND {col}=?"
@@ -195,12 +233,16 @@ class Library:
         return True
 
     def set_favorite(self, song_id: int, favorite: bool) -> None:
+        self._set(song_id, "favorite", int(favorite))
+
+    def set_kind(self, song_id: int, kind: str) -> None:
+        self._set(song_id, "kind", kind)
+
+    def _set(self, song_id: int, col: str, value) -> None:
         with self._lock:
-            self._db.execute("UPDATE songs SET favorite=? WHERE id=?", (int(favorite), song_id))
+            self._db.execute(f"UPDATE songs SET {col}=? WHERE id=?", (value, song_id))
             self._db.commit()
-        s = self.get(song_id)
-        if s:
-            self._write_meta(s)
+        self._write_meta(self.get(song_id))
 
     def remove_song(self, song_id: int, delete_files: bool = True) -> None:
         song = self.get(song_id)
@@ -235,13 +277,16 @@ class Library:
                     self._db.execute("DELETE FROM songs WHERE id=?", (s.id,))
                     removed += 1
             self._db.commit()
+            known = {s.folder for s in self.search()}
             for folder in sorted(p for p in self.songs_dir.iterdir() if p.is_dir()):
+                rel = f"{SONGS_DIR}/{folder.name}"
+                if rel in known:
+                    continue
                 try:
                     m = json.loads((folder / META_NAME).read_text(encoding="utf-8"))
                     media = m["media"]
                     if not (folder / media).is_file():
                         continue
-                    rel = f"{SONGS_DIR}/{folder.name}"
                     key = make_key(m.get("artist", ""), m["title"])
                     if self.has_key(key):
                         continue
@@ -252,7 +297,7 @@ class Library:
                          int(bool(m.get("favorite"))), m.get("kind", "audio"), rel, media,
                          m.get("added", time.time())))
                     added += 1
-                except (OSError, ValueError, KeyError):
+                except (OSError, ValueError, KeyError, TypeError):
                     continue
             self._db.commit()
         return added, removed
@@ -316,11 +361,13 @@ class Library:
         s = self.get(r["song_id"])
         return QueueItem(r["id"], s, r["singer"], r["tone"]) if s else None
 
-    def queue_add(self, song_id: int, singer: str = "", tone: int = 0) -> int:
+    def queue_add(self, song_id: int, singer: str = "", tone: int = 0, first: bool = False) -> int:
+        """In fondo alla coda, o davanti a tutti con `first`."""
         with self._lock:
-            last = self._db.execute("SELECT COALESCE(MAX(pos),0) FROM queue").fetchone()[0]
+            pos = "COALESCE(MIN(pos),0) - 1" if first else "COALESCE(MAX(pos),0) + 1"
+            pos = self._db.execute(f"SELECT {pos} FROM queue").fetchone()[0]
             cur = self._db.execute("INSERT INTO queue(song_id,singer,tone,pos) VALUES(?,?,?,?)",
-                                   (song_id, singer.strip(), tone, last + 1))
+                                   (song_id, singer.strip(), tone, pos))
             self._db.commit()
             return cur.lastrowid
 

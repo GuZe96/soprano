@@ -115,8 +115,8 @@ class LyricsView(QWidget):
             p.drawText(int(x), int(base), text)
             if fill > 0:
                 p.save()
-                if t.look == "book":  # la parola cantata è evidenziata, non colorata
-                    done = QRectF(x - space * 0.2, cy - fm.height() * 0.46, (ww + space * 0.4) * fill, fm.height() * 0.92)
+                if t.look in ("book", "tele"):  # la parola cantata è evidenziata, non colorata: giallo su bianco non si distingue
+                    done = QRectF(x - space * 0.2, cy - fm.height() / 2, (ww + space * 0.4) * fill, fm.height())
                     p.fillRect(done, fill_color)
                     p.setClipRect(done)
                     p.setPen(QColor(t.on_accent))

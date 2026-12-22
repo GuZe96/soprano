@@ -4,8 +4,11 @@ from __future__ import annotations
 import json
 import os
 import shutil
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import get_type_hints
+
+MIC = {"input": str, "volume": int, "muted": bool}
 
 
 def portable_dir() -> Path | None:
@@ -49,6 +52,7 @@ class Settings:
     mic_input_device: int | None = None  # fino alla 1.2.2: il numero dell'unico microfono (diventa il Microfono 1)
     mic_output_device: str | int | None = None  # nome (un numero fino alla 1.2.2)
     music_output_device: str = "auto"  # nome dispositivo mpv
+    karaoke_screen: str = ""  # nome e numero di serie; vuoto = il primo che non è il principale
     lyrics_delay_ms: int = 0  # >0: il testo compare più tardi
     base_volume: int = 80
     mic_volume: int = 60  # volume generale dei microfoni
@@ -66,20 +70,39 @@ class Settings:
     mic_feedback: bool = True  # filtro anti-ritorno
     library_dir: str = ""  # vuoto = cartella predefinita
     sites: list | None = None  # siti di basi karaoke (None = i due predefiniti)
+    broken = None  # il file rovinato messo da parte da `load` (senza tipo: non è un'impostazione, non si salva)
 
     @classmethod
     def load(cls, path: Path | None = None) -> "Settings":
+        """Un valore del tipo sbagliato torna a quello predefinito: con le impostazioni rovinate Soprano deve partire lo stesso."""
         path = path or default_config_path()
+        s = cls()
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return cls()
-        known = {f.name for f in fields(cls)}
-        s = cls(**{k: v for k, v in data.items() if k in known})
+        except FileNotFoundError:
+            return s
+        except (OSError, ValueError):  # illeggibile o rovinato
+            data = None
+        if not isinstance(data, dict):
+            aside = path.with_name(path.name + ".rovinato")
+            try:
+                os.replace(path, aside)
+                s.broken = aside
+            except OSError:
+                pass
+            return s
+        for name, kind in get_type_hints(cls).items():
+            v = data.get(name)
+            if isinstance(v, kind) and (kind is bool or not isinstance(v, bool)):
+                setattr(s, name, v)
+        if s.mics is not None:
+            s.mics = [{k: v for k, v in m.items() if isinstance(v, MIC.get(k, ()))} if isinstance(m, dict) else {} for m in s.mics]
         s.mic_mode = s.mic_mode if s.mic_mode in ("usb", "mixer") else "usb"
         return s
 
     def save(self, path: Path | None = None) -> None:
         path = path or default_config_path()
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
+        new = path.with_name(path.name + ".tmp")  # se si interrompe a metà restano le impostazioni di prima
+        new.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
+        os.replace(new, path)

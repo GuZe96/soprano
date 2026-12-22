@@ -2,10 +2,9 @@
 from __future__ import annotations
 
 import re
-import sys
 from concurrent.futures import ThreadPoolExecutor
 
-from PySide6.QtCore import QSize, QThread, Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QProgressBar, QPushButton, QVBoxLayout, QWidget)
@@ -20,6 +19,7 @@ from karaoke.library.db import DONE, ERROR, QUEUED, RUNNING, TODO, Library, make
 from karaoke.lyrics import lrclib
 from karaoke.lyrics.media import duration
 from karaoke.sites.sites import Site, sites_from_settings, sites_to_settings, validate_site
+from karaoke.ui.task import Task
 
 HEIGHT = 1080  # il video si scarica alla migliore qualità fino a questa
 STATUS_TEXT = {TODO: "non scaricato", QUEUED: "in coda", RUNNING: "in corso", DONE: "pronto", ERROR: "errore"}
@@ -28,23 +28,6 @@ _NOISE = re.compile(r"\s*[\(\[][^)\]]*(karaoke|instrumental|official|video|lyric
                     r"|\s*\|.*$|\b(karaoke( version)?|official (music )?video)\b", re.I)
 LEGAL = ("Scarica solo ciò che hai il diritto di avere: i termini di YouTube vietano i download non autorizzati. "
          "Per le basi dei siti karaoke accedi e paga tu sul sito.")
-
-
-class Task(QThread):
-    """Esegue una funzione lenta fuori dall'interfaccia."""
-    result = Signal(object, str)  # valore, errore
-
-    def __init__(self, fn):
-        super().__init__()
-        self.fn = fn
-
-    def run(self) -> None:
-        try:
-            self.result.emit(self.fn(), "")
-        except DownloadError as e:
-            self.result.emit(None, str(e))
-        except Exception as e:
-            self.result.emit(None, f"{e.__class__.__name__}: {e}")
 
 
 def guess_names(video_title: str) -> tuple[str, str]:
@@ -204,6 +187,7 @@ class DownloadsTab(QWidget):
     log = Signal(str)
     library_changed = Signal()
     lyrics_saved = Signal(int)  # id del brano: ha un testo con i tempi di riga
+    files_imported = Signal(object)  # ImportReport dei file scaricati da un sito
 
     def __init__(self, library: Library, downloader: Downloader, manager: DownloadManager, settings,
                  config_path=None, parent=None):
@@ -219,7 +203,7 @@ class DownloadsTab(QWidget):
         self._thumbs: dict[str, bytes] = {}
         self._seq = 0
         self.sites = sites_from_settings(settings.sites)
-        self.browser = None
+        self.browsers: list = []  # aperti, o con un'importazione ancora in corso
         v = QVBoxLayout(self)
         v.setSpacing(10)
 
@@ -264,8 +248,6 @@ class DownloadsTab(QWidget):
         foot.addStretch(1)
         foot.addWidget(self.update_btn)
         v.addLayout(foot)
-        # nell'app installata non c'è pip: si aggiorna ricostruendo il programma
-        self.update_btn.setVisible(not getattr(sys, "frozen", False))
         self.msg = QLabel(tr(LEGAL))
         self.msg.setObjectName("muted")
         self.msg.setWordWrap(True)
@@ -458,18 +440,24 @@ class DownloadsTab(QWidget):
         query = self.query.text().strip()
         try:
             from karaoke.ui.site_browser import SiteBrowser
-            self.browser = SiteBrowser(self.library, site, "" if is_youtube_url(query) else query, self)
+            browser = SiteBrowser(self.library, site, "" if is_youtube_url(query) else query, self)
         except Exception as e:  # WebEngine non disponibile
             self.say(tr("Browser interno non disponibile: {}", e))
             return
-        self.browser.imported.connect(lambda rep: rep.imported and self.library_changed.emit())
-        self.browser.show()
+        self.browsers.append(browser)
+        browser.gone.connect(lambda: self.browsers.remove(browser))
+        browser.imported.connect(self.files_imported)
+        browser.show()
+
+    def close_browsers(self) -> None:
+        for b in list(self.browsers):
+            b.finish(60)
 
     def update_dl(self) -> None:
         self.say(tr("Aggiorno il downloader…"))
         self.update_btn.setEnabled(False)
 
-        def done(ver, err):
+        def done(text, err):
             self.update_btn.setEnabled(True)
-            self.say(err or tr("Downloader aggiornato (yt-dlp {}).", ver))
+            self.say(err or text)
         self._run(update_downloader, done)

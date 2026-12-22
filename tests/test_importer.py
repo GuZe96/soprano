@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from karaoke.importer import importer
 from karaoke.importer.importer import import_paths, parse_name, safe_extract_zip
 from karaoke.library.db import Library
 from karaoke.lyrics.media import MediaKind, classify
@@ -103,6 +104,83 @@ def test_bad_zip_and_missing_path_reported(lib, tmp_path):
     bad = touch(tmp_path / "rotto.zip", b"non e uno zip")
     rep = import_paths(lib, [bad, tmp_path / "non_esiste"])
     assert len(rep.errors) == 2 and rep.imported == []
+
+
+def locked_zip(path):
+    """Uno ZIP con la password: zipfile non li sa scrivere, si accende il segno a mano."""
+    with zipfile.ZipFile(path, "w") as f:
+        f.writestr("A - Segreto.mp3", b"x" * 50)
+    raw = path.read_bytes()
+    raw = raw.replace(b"PK\x03\x04\x14\0\0\0", b"PK\x03\x04\x14\0\x01\0")
+    path.write_bytes(raw.replace(b"PK\x01\x02\x14\0\x14\0\0\0", b"PK\x01\x02\x14\0\x14\0\x01\0"))
+    return path
+
+
+def test_one_bad_zip_does_not_stop_the_others(lib, tmp_path):
+    src = tmp_path / "s"
+    src.mkdir()
+    locked_zip(src / "a.zip")
+    with zipfile.ZipFile(src / "b.zip", "w") as f:
+        f.writestr("Mina - Perché?.mp3", b"x")
+        f.writestr("cd: 1/Mina - Uno.mp3", b"x")
+    broken = bytearray((src / "b.zip").read_bytes())
+    broken[broken.index(b"PK\x01\x02") + 10] = 99  # compressione sconosciuta
+    (src / "c.zip").write_bytes(broken)
+    touch(src / "Mina - Due.mp3")
+    rep = import_paths(lib, [src])
+    assert sorted(s.title for s in lib.search()) == ["Due", "Perché", "Uno"]
+    assert len(rep.errors) == 2 and "password" in rep.errors[0]
+
+
+def test_drive_letter_inside_a_zip_path_stays_in_the_folder(tmp_path):
+    z = tmp_path / "x.zip"
+    with zipfile.ZipFile(z, "w") as f:
+        f.writestr("a/Q:/x.mp3", b"x")  # «Q:» in mezzo al percorso ripartirebbe da un altro disco
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    assert safe_extract_zip(z, dest) == [] and (dest / "a" / "Q" / "x.mp3").is_file()
+
+
+def test_zips_are_opened_one_at_a_time(lib, tmp_path, monkeypatch):
+    for n in "12":
+        with zipfile.ZipFile(tmp_path / f"{n}.zip", "w") as f:
+            f.writestr(f"A - T{n}.mp3", b"x")
+    opened = []
+    monkeypatch.setattr(importer, "safe_extract_zip", lambda z, d: opened.append(z.name) or safe_extract_zip(z, d))
+    import_paths(lib, [tmp_path / "1.zip", tmp_path / "2.zip"], cancelled=lambda: lib.count() > 0)
+    assert opened == ["1.zip"] and lib.count() == 1
+
+
+def test_long_name_cut_at_a_space(lib, tmp_path):
+    rep = import_paths(lib, [touch(tmp_path / f"{'a' * 99} {'b' * 20}.mp3")])
+    assert rep.errors == [] and lib.media_path(lib.search()[0]).is_file()
+
+
+def test_words_and_graphics_arriving_later_join_their_song(lib, tmp_path):
+    """I siti danno l'MP3 e il CDG in due file separati, e «Cerca testo» invita a importare un .lrc a mano."""
+    import_paths(lib, [touch(tmp_path / "Mina - Uno.mp3"), touch(tmp_path / "Mina - Due.mp4")])
+    lone = tmp_path / "x"
+    rep = import_paths(lib, [touch(lone / "MINA - uno.cdg", b"\0" * 24), touch(lone / "Mina - Due.lrc", b"[00:01.00]a"),
+                             touch(lone / "Mina - Due.cdg"), touch(lone / "Orfano.lrc")])
+    due, uno = lib.search()
+    assert rep.attached == [uno.id, due.id] and rep.imported == [] and rep.errors == []
+    assert uno.kind == "cdg" and classify(lib.media_path(uno)) is MediaKind.CDG and due.kind == "video"
+    lrc = lib.media_path(due).with_suffix(".lrc")
+    assert lrc.read_bytes() == b"[00:01.00]a"
+    import_paths(lib, [touch(tmp_path / "y" / "Mina - Due.lrc", b"[00:01.00]b")])
+    assert lrc.read_bytes() == b"[00:01.00]b" and lrc.with_name(lrc.name + ".old").read_bytes() == b"[00:01.00]a"
+
+
+def test_importing_a_folder_again_keeps_the_words_as_they_are_now(lib, tmp_path):
+    touch(tmp_path / "s" / "Mina - Uno.mp3")
+    touch(tmp_path / "s" / "Mina - Uno.lrc", b"[00:01.00]a")
+    touch(tmp_path / "solo" / "Mina - Uno.lrc", b"[00:01.00]a")
+    import_paths(lib, [tmp_path / "s"])
+    lrc = lib.media_path(lib.search()[0]).with_suffix(".lrc")
+    lrc.rename(lrc.with_name(lrc.name + ".old"))
+    lrc.write_bytes(b"[00:01.00]<00:01.20>a")  # intanto è stato sincronizzato parola per parola
+    rep = import_paths(lib, [tmp_path / "s", tmp_path / "solo"])
+    assert rep.duplicates and rep.attached == [] and lrc.read_bytes() == b"[00:01.00]<00:01.20>a"
 
 
 def test_progress_and_cancel(lib, tmp_path):

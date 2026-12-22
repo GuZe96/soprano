@@ -44,6 +44,7 @@ class MpvPlayer:
         self._device = "auto"
         self._pitch = 0
         self._speed = 1.0
+        self.failed = ""  # vedi base.Player
 
     def _alive(self) -> bool:
         return self._mpv is not None and not self._mpv.core_shutdown
@@ -53,18 +54,26 @@ class MpvPlayer:
             return
         if self._mpv is not None:
             self._mpv.terminate()
-        kw = dict(input_default_bindings=False, input_vo_keyboard=False, osc=False,
+        # hwdec: il video lo decodifica la scheda video quando può, altrimenti il processore
+        kw = dict(input_default_bindings=False, input_vo_keyboard=False, osc=False, hwdec="auto-safe",
                   keep_open="yes", idle="yes", load_scripts="no", ytdl="no", sub_auto="no", sid="no", **self._opts)
         if wid:
             kw["wid"] = str(int(wid))
         self._mpv = self._mpvmod.MPV(**kw)
+        self._mpv.event_callback("end-file")(self._ended)
         self._wid = wid
         self._mpv["volume"] = self._volume
         self._mpv["audio-device"] = self._device
         self._apply_tempo()
 
+    def _ended(self, ev) -> None:
+        """Chiamato da un thread di mpv: un file rovinato finisce subito, senza arrivare a eof-reached."""
+        if ev.data.reason == ev.data.ERROR:
+            self.failed = "audio" if ev.data.error == self._mpvmod.ErrorCode.AO_INIT_FAILED else "file"
+
     def load(self, path: str, video: bool, wid: int | None = None) -> None:
         self._ensure(wid if video else None)
+        self.failed = ""
         self._mpv["vid"] = "auto" if video else "no"
         self._mpv["pause"] = False
         self._mpv.play(str(path))
@@ -88,6 +97,7 @@ class MpvPlayer:
         if self._alive(): self._mpv["pause"] = not self._get("pause", False)
 
     def stop(self):
+        self.failed = ""
         if self._alive(): self._mpv.command("stop")
 
     def seek(self, seconds: float):

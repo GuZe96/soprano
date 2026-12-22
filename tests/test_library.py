@@ -1,3 +1,5 @@
+import sqlite3
+
 import pytest
 
 from karaoke.library.db import Library, make_key
@@ -20,6 +22,63 @@ def add(lib, title, artist="", kind="audio", **kw):
 def test_make_key_normalizes():
     assert make_key("Mina", "Città Vuota!") == make_key("MINA ", "citta  vuota")
     assert make_key("A", "B") != make_key("B", "A")
+
+
+def test_titles_in_every_alphabet_are_distinct_and_searchable(lib):
+    songs = [("BTS", "봄날"), ("BTS", "피 땀 눈물"), ("Кино", "Группа крови"), ("Кино", "Звезда"), ("YOASOBI", "アイドル"),
+             ("Mina", "Città vuota"), ("Bennato", "L'isola che non c'è"), ("AC/DC", "T.N.T."), ("X", "100% amore"),
+             ("", "???"), ("", "!!!")]
+    for n, (artist, title) in enumerate(songs):
+        assert lib.add_song(title, artist, "audio", f"songs/{n}", "a.mp3"), title
+    for text, title in (("CITTÀ", "Città vuota"), ("citta mina", "Città vuota"), ("l'isola", "L'isola che non c'è"),
+                        ("ce lisola", "L'isola che non c'è"), ("ac/dc", "T.N.T."), ("ACDC", "T.N.T."), ("группа", "Группа крови"),
+                        ("봄날", "봄날"), ("100%", "100% amore"), ("mina - vuota", "Città vuota")):
+        assert [s.title for s in lib.search(text)] == [title], text
+
+
+def test_index_of_an_older_version_is_converted_without_duplicates(tmp_path):
+    lib = Library(tmp_path / "lib")
+    a, b = add(lib, "Группа крови", "Кино"), add(lib, "봄날", "BTS")
+    lib.wish_add("Звезда", "Кино", "https://youtu.be/1")
+    lib._db.execute("UPDATE songs SET key='' WHERE id=?", (a,))  # le chiavi com'erano fino alla 1.3.2
+    lib._db.execute("UPDATE songs SET key='bts' WHERE id=?", (b,))
+    lib._db.execute("UPDATE wishlist SET key=''")
+    lib._db.commit()
+    lib.close()
+    lib = Library(tmp_path / "lib")
+    assert lib.rescan() == (0, 0) and [s.id for s in lib.search("группа")] == [a]
+    assert lib.wish_add("Звезда", "Кино")[1] == "già nella lista"
+    lib.close()
+
+
+def test_rescan_never_lists_a_folder_twice(lib):
+    a = add(lib, "Volare", "Modugno")
+    meta = lib.root / lib.get(a).folder / "meta.json"
+    meta.write_text(meta.read_text(encoding="utf-8").replace("Volare", "Nel blu"), encoding="utf-8")
+    assert lib.rescan() == (0, 0) and lib.count() == 1
+
+
+@pytest.mark.parametrize("header", [True, False])
+def test_broken_index_is_put_aside_and_rebuilt(tmp_path, header):
+    lib = Library(tmp_path / "lib")
+    lib.set_favorite(add(lib, "Uno", "X"), True)
+    add(lib, "Due", "X")
+    lib.close()
+    db = tmp_path / "lib" / "karaoke.db"
+    raw = bytearray(db.read_bytes())
+    raw[0 if header else 4096:] = b"\xa5" * (len(raw) - (0 if header else 4096))
+    db.write_bytes(raw)
+    lib = Library(tmp_path / "lib")
+    assert lib.broken.read_bytes() == raw  # il file rovinato resta, da parte
+    assert lib.rescan() == (2, 0) and [s.title for s in lib.search(favorites_only=True)] == ["Uno"]
+    lib.close()
+
+
+def test_index_that_cannot_be_opened_is_left_alone(tmp_path):
+    (tmp_path / "lib" / "karaoke.db").mkdir(parents=True)  # come un file bloccato: non è rovinato
+    with pytest.raises(sqlite3.OperationalError):
+        Library(tmp_path / "lib")
+    assert (tmp_path / "lib" / "karaoke.db").is_dir()
 
 
 def test_add_and_duplicate(lib):
@@ -83,6 +142,13 @@ def test_queue_order_and_pop(lib):
     assert lib.queue_pop() is None
 
 
+def test_queue_add_first(lib):
+    a, b = add(lib, "A"), add(lib, "B")
+    lib.queue_add(a, "Anna")
+    lib.queue_add(b, "Bruno", 3, first=True)
+    assert [(i.singer, i.tone) for i in lib.queue_list()] == [("Bruno", 3), ("Anna", 0)]
+
+
 def test_same_song_twice_in_queue_and_removal_cascades(lib):
     a = add(lib, "A")
     lib.queue_add(a, "Anna")
@@ -97,6 +163,9 @@ def test_rescan_rebuilds_index_from_folders(lib, tmp_path):
     lib.set_favorite(a, True)
     lib.close()
     (tmp_path / "lib" / "karaoke.db").unlink()  # come su un altro PC: niente indice
+    for n, text in enumerate(("", "[]", "null", '{"title": "Senza file"}', '{"title": "X", "media": 5}')):
+        (tmp_path / "lib" / "songs" / f"rovinato {n}").mkdir()  # si salta, non impedisce di aprire Soprano
+        (tmp_path / "lib" / "songs" / f"rovinato {n}" / "meta.json").write_text(text, encoding="utf-8")
     fresh = Library(tmp_path / "lib")
     added, removed = fresh.rescan()
     s = fresh.search()[0]

@@ -19,12 +19,21 @@ from karaoke.ui.lyrics_view import LyricsView
 TICK_MS = 33
 
 
+def screen_id(s) -> str:
+    return f"{s.name()} {s.serialNumber()}"  # due schermi uguali hanno lo stesso nome
+
+
+def pick_screen(screens, primary, wanted: str):
+    """Quello scelto nelle impostazioni; se non c'è, il primo che non è il principale (di solito la TV)."""
+    return (next((s for s in screens if screen_id(s) == wanted), None)
+            or next((s for s in screens if s is not primary), None))
+
+
 class LyricsOverlay(QWidget):
     """Finestra trasparente sopra il video (il video è una finestra nativa: un widget normale ci finirebbe sotto)."""
 
     def __init__(self, owner: QWidget):
-        super().__init__(owner, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
-                         | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus)
+        super().__init__(owner, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus)  # sta sopra a owner, non a tutto
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
@@ -50,6 +59,7 @@ class KaraokeWindow(QWidget):
         self.resize(1280, 720)
         self.player = player
         self.delay_ms = delay_ms
+        self.screen_name = ""  # schermo scelto nelle impostazioni (screen_id), vuoto = da sola
         self.duet_auto = False  # alterna i colori delle righe se il testo non ha M:/F:/D:
         self.cursor = LyricsCursor(parse_lrc(""))
         self.kind: MediaKind | None = None
@@ -81,28 +91,27 @@ class KaraokeWindow(QWidget):
             self.lyrics_view.set_message(tr("File non supportato o mancante:\n{}", path.name))
             self._stack.setCurrentWidget(self.lyrics_view)
             return False
+        self.cdg = None
+        if kind is MediaKind.CDG:
+            try:
+                self.cdg = CdgDecoder(find_cdg(path).read_bytes())
+            except OSError:  # file occupato: si sente almeno la musica
+                kind = MediaKind.AUDIO
         self.kind = kind
-        self.cdg = self.cdg if kind is MediaKind.CDG else None
         self.lyrics_view.set_title(path.stem)
-        if kind is MediaKind.VIDEO:
-            lrc = find_lrc(path)
-            lyrics = parse_lrc(read_text_guess(lrc)) if lrc else parse_lrc("")
-            self.cursor = LyricsCursor(self._voices(lyrics))  # il testo è disegnato da noi (non i sottotitoli di mpv)
+        self.overlay.hide()  # può esserci ancora il testo del video di prima
+        self.cursor = LyricsCursor(self._voices(self._read_lyrics(path)))
+        if kind is MediaKind.VIDEO:  # il testo è disegnato da noi (non i sottotitoli di mpv)
             self.overlay.view.set_state(EMPTY, 0.0)
             self._stack.setCurrentWidget(self.video)
             self.video.winId()  # forza la finestra nativa
             self.player.load(str(path), video=True, wid=int(self.video.winId()))
         elif kind is MediaKind.CDG:
-            self.cdg = CdgDecoder(find_cdg(path).read_bytes())
             self.cdg_view.clear()
             self._stack.setCurrentWidget(self.cdg_view)
             self.player.load(str(path), video=False)
         else:
-            lrc = find_lrc(path)
-            lyrics = parse_lrc(read_text_guess(lrc)) if lrc else parse_lrc("")
-            self.cursor = LyricsCursor(self._voices(lyrics))
-            self.overlay.hide()
-            self.lyrics_view.set_message("" if lyrics else tr("Testo non trovato (manca il file .lrc)"))
+            self.lyrics_view.set_message("" if self.cursor.lyrics else tr("Testo non trovato (manca il file .lrc)"))
             self._stack.setCurrentWidget(self.lyrics_view)
             self.player.load(str(path), video=False)
         self.media_changed.emit(path.name)
@@ -111,6 +120,14 @@ class KaraokeWindow(QWidget):
     def clear_lyrics(self) -> None:
         """Il testo è stato tolto mentre il brano suona."""
         self.cursor = LyricsCursor(parse_lrc(""))
+
+    @staticmethod
+    def _read_lyrics(path: Path):
+        lrc = find_lrc(path)
+        try:
+            return parse_lrc(read_text_guess(lrc) if lrc else "")
+        except OSError:  # file occupato: il brano parte lo stesso
+            return parse_lrc("")
 
     def _voices(self, lyrics):
         return alternate_voices(lyrics) if self.duet_auto else lyrics
@@ -198,13 +215,14 @@ class KaraokeWindow(QWidget):
             QTimer.singleShot(0, self.overlay.follow)
 
     # --- schermo ---
+    def best_screen(self):
+        return pick_screen(QGuiApplication.screens(), QGuiApplication.primaryScreen(), self.screen_name)
+
     def show_on_best_screen(self) -> None:
-        screens = QGuiApplication.screens()
-        primary = QGuiApplication.primaryScreen()
-        others = [s for s in screens if s is not primary]
-        if others:
-            self.setScreen(others[0])
-            self.setGeometry(others[0].geometry())
+        screen = self.best_screen()
+        if screen is not None:
+            self.setScreen(screen)
+            self.setGeometry(screen.geometry())
             self.showFullScreen()
         else:
             self.show()

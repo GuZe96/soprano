@@ -21,6 +21,7 @@ from karaoke.i18n import language, tr
 from karaoke.library.db import Library
 
 MAX_QUEUE = 100
+MAX_SONGS = 60  # per ricerca
 MAX_BODY = 2048
 MIN_SECONDS_BETWEEN_ADDS = 2.0
 BASE_PORT = 8765
@@ -40,12 +41,14 @@ button{min-height:44px;background:#d4262c;color:#fff;border:0;border-bottom:4px 
 padding:8px 16px;font-weight:700;font-size:16px}
 #msg{position:fixed;left:0;right:0;bottom:0;padding:16px;background:#8fd8ea;color:#10262c;font-weight:700;
 text-align:center;display:none}
-h2{font:900 18px/1.2 "Arial Black",Arial,sans-serif;margin:24px 0 6px}.q{padding:8px 0;border-top:1px solid #d98a8d}
+h2{font:900 18px/1.2 "Arial Black",Arial,sans-serif;margin:6px 0}.q{padding:6px 0;border-top:1px solid #d98a8d}
+#more{width:100%;margin-top:4px;background:#7a0d11;border-color:#3c0709}#list{margin-top:18px}.no{padding:14px 0}
 </style></head><body>
 <header>Soprano</header><main>
 <label for="name">@@Il tuo nome@@</label><input id="name" maxlength="30" autocomplete="off">
 <label for="q">@@Cerca un brano o un artista…@@</label><input id="q" autocomplete="off">
-<div id="list"></div><h2>@@In coda adesso@@</h2><div id="queue"></div></main><div id="msg" role="status"></div>
+<h2>@@In coda adesso@@</h2><div id="queue"></div><button id="more" hidden></button>
+<div id="list"></div></main><div id="msg" role="status"></div>
 <script>
 const k=new URLSearchParams(location.search).get('k')||'';
 const $=id=>document.getElementById(id);
@@ -63,10 +66,17 @@ async function search(){try{const d=await api('/api/songs?q='+encodeURIComponent
    localStorage.setItem('name',n);
    try{await api('/api/queue',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({song_id:s.id,singer:n})});
     say('@@Aggiunto in coda!@@');queue()}catch(e){say(e.message)}};
-  r.appendChild(btn)}}catch(e){say(e.message)}}
+  r.appendChild(btn)}
+ if(!d.songs.length)row(l,'no').textContent='@@Nessun brano trovato@@';
+ if(d.more)row(l,'no').textContent='@@Ce ne sono altri: scrivi cosa cerchi@@'}catch(e){say(e.message)}}
+let all=false;
 async function queue(){try{const d=await api('/api/queue');const l=$('queue');l.textContent='';
  if(d.now){row(l,'q').textContent='@@Ora: @@'+d.now}
- d.queue.forEach((x,i)=>{row(l,'q').textContent=(i+1)+'. '+(x.singer||'—')+': '+x.title})}catch(e){}}
+ if(!d.now&&!d.queue.length)row(l,'q').textContent='@@Nessuno: tocca a te!@@';
+ d.queue.slice(0,all?99:3).forEach((x,i)=>{row(l,'q').textContent=(i+1)+'. '+(x.singer||'—')+': '+x.title});
+ $('more').hidden=d.queue.length<4;
+ $('more').textContent=all?'@@Mostra meno@@':'@@Mostra tutta la coda@@ ('+d.queue.length+')'}catch(e){}}
+$('more').onclick=()=>{all=!all;queue()};
 let t;$('q').oninput=()=>{clearTimeout(t);t=setTimeout(search,250)};
 search();queue();setInterval(queue,5000);
 </script></body></html>"""
@@ -153,8 +163,9 @@ class GuestServer(QObject):
                     self._send(200, page().encode(), "text/html; charset=utf-8")
                 elif u.path == "/api/songs":
                     q = (qs.get("q") or [""])[0][:60]
-                    songs = owner.library.search(q)[:60]
-                    self._json(200, {"songs": [{"id": s.id, "title": s.title, "artist": s.artist} for s in songs]})
+                    songs = owner.library.search(q)
+                    self._json(200, {"more": len(songs) > MAX_SONGS,
+                                     "songs": [{"id": s.id, "title": s.title, "artist": s.artist} for s in songs[:MAX_SONGS]]})
                 elif u.path == "/api/queue":
                     items = owner.library.queue_list()[:50]
                     self._json(200, {"now": owner.now_text,

@@ -160,7 +160,7 @@ Il tema (e lo sfondo) ora si salvano davvero: `app.py` passava la console senza 
 
 **Revisione del codice e correzioni** (12 dicembre 2026; 120 test; non provate a mano):
 - Download: nomi con `[ ]` ora trovati; l'app installata porta con sé `ffmpeg`, `ffprobe`, `deno` in `_internal\bin` (lo spec li copia dal PC che costruisce e si ferma se mancano).
-  «Aggiorna downloader» è nascosto nell'exe (non c'è pip): per aggiornare yt-dlp si ricostruisce.
+  «Aggiorna downloader» è nascosto nell'exe (non c'è pip): per aggiornare yt-dlp si ricostruisce (superato: vedi la revisione del 22 dicembre).
 - Play sul cartello fa partire subito il brano annunciato; in «Pausa serata» il brano aspetta.
 - Editor tempi: legge anche `.lrc` non UTF-8, chiede se salvare prima di chiudere. «Cerca testo…» tiene una copia del testo sostituito (`.old`, `.old2`…).
 - Tolti `DownloadOptionsDialog` e `Library.set_media` (non usati). `.gitignore` esclude `build/`, `dist/`, `release/`.
@@ -213,6 +213,37 @@ Dove le note sopra la contraddicono, vale questa parte.
   (riserva 15-40 ms che compensa gli orologi diversi). Microfono scollegato: `lost` -> si riparte con gli altri; quando torna serve riavviare l'app.
 - **Non aprire i dispositivi audio del PC nelle prove** senza chiedere all'utente: una prova sul cavo virtuale VB-CABLE gli ha fatto
   arrivare un suono fortissimo (il cavo era sia ingresso sia uscita: un anello). Usare simulazioni.
+
+## Versione 1.4.0: revisione del codice (22 dicembre 2026)
+
+Corretti 21 problemi, ognuno con il suo test. Tutto provato con simulazioni: mai aperti microfoni e uscite audio, mai usati telefoni e siti veri.
+
+- **Microfoni**: al primo avvio se ne apriva uno da solo, con le casse accese. Ora la scelta parte da «Nessuno» con un avviso in basso. Lo stesso cavo
+  virtuale come microfono e come uscita è rifiutato (`devices.same_cable`). Un microfono che non si apre si riprova solo cambiando una scelta, non a
+  ogni scatto di un cursore. Un'uscita scollegata resta scelta per quando torna; intanto si usa quella predefinita.
+- **Filtro anti-ritorno**: tagliava anche le note tenute. Un fischio e una nota tenuta hanno lo stesso spettro, quindi guardarlo meglio non basta
+  (provato con le armoniche: scartato). Regola nuova: si taglia subito; due letture dopo (0,2 s) un fischio è morto, perché vive del giro
+  casse-microfono, mentre una voce si sente ancora e allora il taglio si toglie. Misure in 6 stanze simulate, 9 s di canto: senza ritorno la voce
+  tagliata scende da 8,1 s a 0,8 s; con ritorno di 6 dB oltre la soglia i fischi passano da 0,3 a 0,5 s e la voce tagliata da 6,4 a 1,5 s.
+- **Un brano che non si apre** fermava la coda: ora si passa al prossimo. Se invece non risponde l'uscita audio, il brano torna in coda e ci si ferma.
+- **Libreria**: ricerca e doppioni funzionavano solo con le lettere dalla a alla z (due titoli in cirillico erano «lo stesso brano»). Indice rovinato:
+  va da parte e si rifà dai `meta.json`; coda e lista dei download, che stanno solo lì, si perdono. Cartella dei brani assente (disco scollegato): si
+  chiede cosa fare, invece di partire vuoti.
+- **Impostazioni**: scrittura su un file provvisorio poi scambiato; un valore del tipo sbagliato torna a quello iniziale da solo.
+- **Chiusura**: una ricerca o un'importazione in corso facevano bloccare o cadere il programma (`QThread` distrutti mentre giravano). Al loro posto
+  `ui/task.py`, con thread normali.
+- **Memoria**: l'allineamento parola per parola teneva in memoria tutte le probabilità del brano (gigabyte per i brani lunghi), ora un fotogramma alla
+  volta con lo stesso risultato. Le copertine si leggono già ridotte: al massimo circa 100 MB.
+- **Video**: a parità di righe si scarica H.264 (`VIDEO_SORT`) e lo decodifica la scheda video (`hwdec=auto-safe`). Prima arrivava AV1, tutto sul
+  processore.
+- **yt-dlp nell'exe**: «Aggiorna downloader» scarica da PyPI i pacchetti di yt-dlp e yt-dlp-ejs, ne controlla l'impronta e li mette in
+  `bin\yt-dlp-<versione>`. Dalla prossima apertura si usa quella cartella; se non parte si butta via e si torna alla versione inclusa. Provato con un
+  piccolo programma fatto con PyInstaller, non ancora con l'exe di Soprano.
+- **Finestra**: entra in 1020x600, sugli schermi piccoli si apre a tutto schermo. Elenco e coda tengono posizione e selezione quando si aggiornano.
+- **Aggiunte**: registro `errori.txt`, schermo sempre acceso mentre si canta, ricerca e coda da tastiera, parola cantata evidenziata nel Televideo,
+  «Schermo del karaoke» e «Cambia cartella dei brani…» in Impostazioni, «Cerca testi mancanti».
+- **Lasciati fuori**: livellare il volume fra i brani (3,1 dB fra i 4 dell'utente, non serve), ritrovare i microfoni ricollegati senza riavviare,
+  prove automatiche su GitHub, dividere `console.py`, impedire di aprire Soprano due volte.
 
 ## Ripartire da un clone (PC nuovo)
 

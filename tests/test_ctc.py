@@ -67,6 +67,17 @@ def test_align_senza_parole():
     assert align(make_logp([0, 1, 0]), [], VOCAB) == []
 
 
+def test_align_un_brano_lungo_sta_in_poca_memoria():
+    """Otto minuti con tutto il testo: prima servivano oltre 2 GB."""
+    import tracemalloc
+    logp = np.log(np.random.default_rng(1).dirichlet(np.ones(V), 24000)).astype(np.float32)
+    tracemalloc.start()
+    align(logp[:3000], ["sole", "luna", "nasello"] * 60, VOCAB)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert peak < 3000 * (2 * 15 * 60) * 3  # pochi byte per stato e fotogramma (erano 17)
+
+
 def test_align_non_modifica_logp():
     logp = make_logp([0, 1, 0, 2, 0])
     copia = logp.copy()

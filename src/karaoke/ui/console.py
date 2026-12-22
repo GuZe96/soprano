@@ -1,11 +1,14 @@
 """Console: cerca nella libreria, coda dei cantanti, riproduzione, microfono, importazione."""
 from __future__ import annotations
 
+import ctypes
 import sqlite3
+import threading
 
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QSize, QThread, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QShortcut
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
                                QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                                QMainWindow, QMessageBox, QProgressBar, QPushButton, QSizePolicy, QSlider, QSpinBox,
@@ -20,13 +23,13 @@ from karaoke.audio import devices
 from karaoke.audio.mic_engine import Mic, MicEngine
 from karaoke.config import Settings
 from karaoke.importer.importer import ImportReport, import_paths
-from karaoke.jobs.covers import CoverFetcher
+from karaoke.jobs.covers import CoverFetcher, LyricsFetcher
 from karaoke.library import covers
 from karaoke.library.db import Library, QueueItem, Song
 from karaoke.downloads.ytdlp_backend import Downloader, YtDlpDownloader, is_youtube_url
 from karaoke.jobs.download_manager import DownloadManager
 from karaoke.lyrics import lrclib
-from karaoke.lyrics.media import find_lrc
+from karaoke.lyrics.media import classify, find_lrc
 from karaoke.player.base import Player
 from karaoke.jobs.processing import ProcessingManager, needs_word_times
 from karaoke.ui.background import BackgroundRoot
@@ -39,7 +42,7 @@ from karaoke.ui.guest_dialog import GuestDialog
 from karaoke.ui.now_card import NowCard
 from karaoke.ui.branding import NAME, LogoWidget
 from karaoke.ui.icons import icon
-from karaoke.ui.karaoke_window import KaraokeWindow
+from karaoke.ui.karaoke_window import KaraokeWindow, screen_id
 from karaoke.ui.party_window import PartyWindow
 from karaoke.ui.volume_controls import VolumeControls
 from karaoke.web.guest_server import GuestServer
@@ -77,18 +80,19 @@ class _PopupList(QListWidget):
         return super().event(ev)
 
 
-class ImportWorker(QThread):
+class ImportWorker(QObject):
     progress = Signal(int, int, str)
     done = Signal(object)
 
     def __init__(self, library: Library, paths: list[str]):
         super().__init__()
         self.library, self.paths, self._cancel = library, paths, False
+        self.job = threading.Thread(target=self._run, name="import", daemon=True)
 
     def cancel(self) -> None:
         self._cancel = True
 
-    def run(self) -> None:
+    def _run(self) -> None:
         try:
             rep = import_paths(self.library, self.paths, self.progress.emit, lambda: self._cancel)
         except Exception as e:
@@ -166,7 +170,7 @@ class Console(QMainWindow):
         super().__init__()
         self.setWindowTitle(NAME)
         self.resize(1180, 820)
-        self.setMinimumSize(1020, 780)
+        self.setMinimumSize(1020, 600)  # con lo schermo ingrandito da Windows l'altezza utile può essere di 640
         self.setAcceptDrops(True)
         self.player, self.settings, self.library = player, settings, library
         i18n.set_language(settings.language)
@@ -183,6 +187,9 @@ class Console(QMainWindow):
         self._pending: tuple[QueueItem, int] | None = None  # brano annunciato dal cartello, non ancora partito
         self._worker: ImportWorker | None = None
         self._refreshing_queue = False
+        self._awake = False  # abbiamo chiesto a Windows di non spegnere lo schermo
+        self._listed = None  # ricerca, filtro e grafica dell'elenco che si vede adesso
+        self.timing_dialog = None  # finché è aperto l'editor dei tempi, il lettore è suo
         self.updater = None
         self._update = ""  # versione pronta, ancora da proporre
 
@@ -200,8 +207,11 @@ class Console(QMainWindow):
         self.processing.changed.connect(self._library_changed)
         self._known_ids = {s.id for s in library.search()}  # la copertina si cerca da sola solo per i brani nuovi
         self.covers = CoverFetcher(library, self)
-        self.covers.changed.connect(self.refresh_library)
+        self.covers.changed.connect(lambda *_: self.song_list.viewport().update())  # l'elenco è lo stesso, si ridisegna soltanto
         self.covers.finished.connect(lambda m: self.say(m))
+        self.lyrics_finder = LyricsFetcher(library, self)
+        self.lyrics_finder.changed.connect(lambda sid: self.processing.prepare(sid))
+        self.lyrics_finder.finished.connect(lambda m: self.say(m))
 
         self.guest = GuestServer(library)
         self.guest.queue_changed.connect(self._guest_added)
@@ -369,6 +379,7 @@ class Console(QMainWindow):
         self.import_dir_btn = self.import_menu.addAction(tr("Importa cartella…"))
         self.import_menu.addSeparator()
         self.covers_btn = self.import_menu.addAction(tr("Cerca copertine mancanti"))
+        self.lyrics_btn_all = self.import_menu.addAction(tr("Cerca testi mancanti"))
         self.sync_all_btn = self.import_menu.addAction(tr("Sincronizza i testi di tutti i brani"))
         self.song_menu = QMenu(self)
         self.fav_btn = self.song_menu.addAction(tr("Preferito sì/no"))
@@ -566,6 +577,7 @@ class Console(QMainWindow):
         self.mode.setCurrentIndex(0 if s.mic_mode == "usb" else 1)
         self.music_out, self.mic_out = QComboBox(), QComboBox()
         self.mic_ins = [QComboBox() for _ in MIC_NAMES]
+        self.screen_box = QComboBox()
         self.test_btn = QPushButton(tr("Prova audio"))
         dform.addRow(tr("Modo"), self.mode)
         dform.addRow(tr("Uscita musica"), self.music_out)
@@ -573,6 +585,7 @@ class Console(QMainWindow):
             dform.addRow(tr(name), combo)
         dform.addRow(tr("Uscita microfoni"), self.mic_out)
         dform.addRow("", self.test_btn)
+        dform.addRow(tr("Schermo del karaoke"), self.screen_box)
         tabs.addTab(dbox, tr("Dispositivi"))
         # attività
         act = QWidget()
@@ -586,6 +599,12 @@ class Console(QMainWindow):
         for x in (self.status, self.import_label, self.import_bar, self.import_cancel):
             av.addWidget(x)
         av.addStretch(1)
+        self.folder_label = QLabel(str(self.library.root))
+        self.folder_label.setObjectName("muted")
+        self.folder_label.setWordWrap(True)
+        self.folder_btn = QPushButton(tr("Cambia cartella dei brani…"))
+        av.addWidget(self.folder_label)
+        av.addWidget(self.folder_btn, 0, Qt.AlignLeft)
         version = QLabel(f"{NAME} {__version__}")
         version.setObjectName("muted")
         av.addWidget(version)
@@ -594,6 +613,7 @@ class Console(QMainWindow):
         self.downloads.log.connect(self.say)
         self.downloads.library_changed.connect(self._library_changed)
         self.downloads.lyrics_saved.connect(self.processing.prepare)
+        self.downloads.files_imported.connect(self._arrived)
         return tabs
 
     # ------------------------------------------------------------------ dispositivi
@@ -602,18 +622,24 @@ class Console(QMainWindow):
         for name, desc in self.player.audio_devices():
             if name != "auto":
                 self.music_out.addItem(desc, name)
-        i = self.music_out.findData(self.settings.music_output_device)
-        self.music_out.setCurrentIndex(max(i, 0))
+        chosen = self.settings.music_output_device
+        if self.music_out.findData(chosen) < 0:  # la TV è spenta: la scelta resta per quando torna
+            self.music_out.addItem(tr("Uscita scelta (non collegata)"), chosen)
+            self.say(tr("L'uscita della musica scelta non è collegata: uso quella predefinita."))
+        self.music_out.setCurrentIndex(self.music_out.findData(chosen))
         if enable:
             try:
                 self._ins = devices.mic_inputs(devices.input_devices())
                 self._outs = {name: d.index for name, d in devices.by_name(devices.output_devices()).items()}
             except Exception as e:  # PortAudio non disponibile
-                self.status.setText(tr("Audio microfono non disponibile: {}", e))
+                self.say(tr("Audio microfono non disponibile: {}", e))
+        self._fill_screens()
         s = self.settings
         if s.mics is None:  # prima volta, o impostazioni fino alla 1.2.2
-            old = next((k for k, v in self._ins.items() if v == (s.mic_input_device, 0)), None)
-            saved = [old or next(iter(self._ins), "")]
+            old = next((k for k, v in self._ins.items() if v == (s.mic_input_device, 0)), "")
+            saved = [old]  # nessuno finché non lo si sceglie: aperto da solo potrebbe fischiare nelle casse
+            if self._ins and not old:
+                self.say(tr("Per cantare al microfono sceglilo in Impostazioni, «Dispositivi»."))
         else:
             saved = [m.get("input", "") for m in s.mics]
         out = s.mic_output_device
@@ -629,8 +655,33 @@ class Console(QMainWindow):
                 combo.addItem(name, name)
             combo.setCurrentIndex(max(combo.findData(name), 0))
 
+    def _fill_screens(self, *_) -> None:
+        """Anche quando si accende o si spegne uno schermo."""
+        box, chosen = self.screen_box, self.settings.karaoke_screen
+        box.blockSignals(True)
+        box.clear()
+        box.addItem(tr("Automatico (il secondo schermo)"), "")
+        for s in QApplication.screens():
+            size = s.size() * s.devicePixelRatio()
+            box.addItem(f"{s.name()} ({size.width()}x{size.height()})", screen_id(s))
+        if box.findData(chosen) < 0:
+            box.addItem(tr("Schermo scelto (non collegato)"), chosen)
+        box.setCurrentIndex(box.findData(chosen))
+        box.blockSignals(False)
+
+    def _screen_changed(self, *_) -> None:
+        self.settings.karaoke_screen = self.karaoke.screen_name = self.screen_box.currentData()
+        self._save_settings()
+        if self.karaoke.isVisible():
+            self.karaoke.show_on_best_screen()
+
     # ------------------------------------------------------------------ collegamenti
     def _wire(self) -> None:
+        self.karaoke.screen_name = self.settings.karaoke_screen
+        self.screen_box.currentIndexChanged.connect(self._screen_changed)
+        QApplication.instance().screenAdded.connect(self._fill_screens)
+        QApplication.instance().screenRemoved.connect(self._fill_screens)
+        self.folder_btn.clicked.connect(self.choose_folder)
         self.settings_btn.clicked.connect(self.settings_dialog.show)
         self.look_btn.clicked.connect(self.show_looks)
         self.update_btn.clicked.connect(self.ask_restart)
@@ -675,9 +726,11 @@ class Console(QMainWindow):
         # libreria
         self.search.textChanged.connect(self.refresh_library)
         self.search.returnPressed.connect(self._search_enter)
+        QShortcut(Qt.Key_Down, self.search, context=Qt.WidgetShortcut).activated.connect(self._to_list)
         self.f_fav.toggled.connect(self.refresh_library)
         self.song_list.itemActivated.connect(lambda _i: self.enqueue_selected())
         self.covers_btn.triggered.connect(self.fetch_missing_covers)
+        self.lyrics_btn_all.triggered.connect(self.fetch_missing_lyrics)
         self.sync_all_btn.triggered.connect(self.sync_all)
         self.cover_btn.triggered.connect(self.choose_cover)
         self.song_list.setContextMenuPolicy(Qt.CustomContextMenu)  # anche da tastiera (tasto Menu)
@@ -696,7 +749,7 @@ class Console(QMainWindow):
         self.up_btn.clicked.connect(lambda: self.move_selected(-1))
         self.down_btn.clicked.connect(lambda: self.move_selected(1))
         self.rm_btn.clicked.connect(self.dequeue_selected)
-        self.clear_btn.clicked.connect(self.clear_queue)
+        self.clear_btn.clicked.connect(self._ask_clear)
         self.queue_list.model().rowsMoved.connect(self._queue_dragged)
 
     def _label_lang_btn(self) -> None:
@@ -783,14 +836,22 @@ class Console(QMainWindow):
         self.say(text)
         self.refresh_queue()
 
+    def choose_folder(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, tr("Cartella dei brani"), str(self.library.root))
+        if folder:
+            self.settings.library_dir = folder
+            self._save_settings()
+            self.folder_label.setText(folder)
+            self.say(tr("Cartella nuova dalla prossima apertura di Soprano. I brani di adesso restano in {}", self.library.root))
+
     def open_party(self) -> None:
         self.party.set_theme(themes.get(self.settings.theme))
         self.party.karaoke_btn.setChecked(self.karaoke.isVisible())
         self._update_party()
-        screens = QApplication.screens()
+        screens, singing = QApplication.screens(), self.karaoke.best_screen()
         self.party.show()
-        if screens:
-            self.party.windowHandle().setScreen(screens[0])
+        if screens:  # non sopra il testo, se c'è un altro schermo
+            self.party.windowHandle().setScreen(next((s for s in screens if s is not singing), screens[0]))
         self.party.showFullScreen()
         self.party.raise_()
 
@@ -974,12 +1035,14 @@ class Console(QMainWindow):
             self.tabs.setCurrentWidget(self.downloads)
             self.downloads.add_link(text)
             return
-        song = self.library.get(song_id(text) or 0)
-        if song and self.song_list.count() == 1:  # codice di un'etichetta; se trova anche altro (gli U2) è una ricerca
-            self.library.queue_add(song.id)
-            self.refresh_queue()
-            self.say(tr("In coda: {}", song.label))
+        if text and self.song_list.count() == 1:  # un solo risultato, anche dal codice di un'etichetta
+            self.song_list.setCurrentRow(0)
+            self.enqueue_selected()
             self.search.clear()
+
+    def _to_list(self) -> None:
+        self.song_list.setFocus()
+        self.song_list.setCurrentRow(0)
 
     def _library_changed(self) -> None:
         self.refresh_library()
@@ -1002,7 +1065,7 @@ class Console(QMainWindow):
         for row, m in zip(self.mic_rows, s.mics):
             self.audio_form.setRowVisible(row, bool(m["input"]))
         self.player.set_volume(s.base_volume)
-        self.player.set_audio_device(s.music_output_device)
+        self.player.set_audio_device(self._music_device())
         self.karaoke.set_delay_ms(s.lyrics_delay_ms)
         enabled = s.mic_mode == "usb"
         for w in (self.mic_vol, self.reverb, self.mic_gate, self.mic_fb, self.mic_mute, *self.mic_rows, *self.mic_ins,
@@ -1018,11 +1081,18 @@ class Console(QMainWindow):
             self.mic.set_feedback(s.mic_feedback)
         self._sync_mic()
 
+    def _music_device(self) -> str:
+        """L'uscita scelta, se in questo momento c'è (una TV si accende e si spegne): altrimenti quella predefinita."""
+        name = self.settings.music_output_device
+        return name if name in dict(self.player.audio_devices()) else "auto"
+
     def _engine_mics(self) -> list[Mic]:
-        return [Mic(*self._ins[m["input"]], m["volume"] / 100, m["muted"])
-                for m in self.settings.mics if m["input"] in self._ins]
+        s = self.settings
+        return [Mic(*self._ins[m["input"]], m["volume"] / 100, m["muted"]) for m in s.mics
+                if m["input"] in self._ins and not devices.same_cable(m["input"], s.mic_output_device)]
 
     def _stop_mic(self) -> None:
+        self._mic_setup = None
         if self.mic is not None:
             self.mic.stop()
             self.mic = None
@@ -1036,6 +1106,8 @@ class Console(QMainWindow):
             self._stop_mic()
         if not want:
             self.status.setText(tr("Microfono spento") if s.mic_mode == "usb" else tr("Modo mixer: solo musica"))
+            return
+        if self.mic is None and setup == self._mic_setup:  # non si è aperto: si riprova solo cambiando qualcosa
             return
         mics = self._engine_mics()
         if self.mic is not None:
@@ -1060,6 +1132,8 @@ class Console(QMainWindow):
             self.status.setText(tr("Microfoni attivi: {}", len(chosen) - len(missing)))
         if missing:
             self.say(tr("Microfoni non collegati: {}. Ricollegali e riavvia Soprano.", ", ".join(missing)))
+        if loops := [k for k in chosen if devices.same_cable(k, s.mic_output_device)]:
+            self.say(tr("{}: è lo stesso cavo virtuale dell'uscita microfoni, farebbe un fischio fortissimo. Resta spento.", loops[0]))
 
     # ------------------------------------------------------------------ copertine
     def _cover_path(self, song: Song):
@@ -1074,6 +1148,12 @@ class Console(QMainWindow):
         todo = [s for s in self.library.search() if not self._cover_path(s).is_file()]
         self.say(tr("Cerco {} copertine…", len(todo)) if todo else tr("Tutti i brani hanno già la copertina."))
         self.covers.fetch(todo)
+
+    def fetch_missing_lyrics(self) -> None:
+        """Solo i brani audio: i video e i CD+G hanno già le parole a schermo."""
+        todo = [s for s in self.library.search() if s.kind == "audio" and find_lrc(self.library.media_path(s)) is None]
+        self.say(tr("Cerco {} testi…", len(todo)) if todo else tr("Tutti i brani hanno già il testo."))
+        self.lyrics_finder.fetch(todo)
 
     def choose_cover(self) -> None:
         s = self.selected_song()
@@ -1094,13 +1174,17 @@ class Console(QMainWindow):
     # ------------------------------------------------------------------ libreria
     def refresh_library(self, *_) -> None:
         selected = self.selected_song()
+        bar, shown = self.song_list.verticalScrollBar(), (self.search.text(), self.f_fav.isChecked(), self.settings.theme)
+        stay = bar.value() if shown == self._listed else None
+        self._listed = shown
         songs = self.library.search(self.search.text(), "", "", "", self.f_fav.isChecked())
         book = themes.get(self.settings.theme).look == "book"
         if book:  # per titolo, come nei libroni dei locali
             songs.sort(key=lambda s: (initial(s.title), norm(s.title)))
         by_code = self.library.get(song_id(self.search.text()) or 0)
-        if by_code:
-            songs = [s for s in songs if s.id != by_code.id] + [by_code]
+        if by_code:  # degli altri restano quelli in cui è scritto proprio così (gli U2), non «Nena - 99…» per il codice A9
+            typed = self.search.text().strip().lower()
+            songs = [s for s in songs if s.id != by_code.id and typed in s.label.lower()] + [by_code]
         self.song_list.clear()
         for s in songs:
             it = QListWidgetItem(f"{'★ ' if s.favorite else ''}{s.label}   [{KIND_TAG.get(s.kind, s.kind)}]")
@@ -1109,6 +1193,9 @@ class Console(QMainWindow):
             self.song_list.addItem(it)
             if selected and s.id == selected.id:
                 self.song_list.setCurrentItem(it)
+        if stay is not None:  # stesso elenco con qualche novità: resta fermo dov'era
+            self.song_list.doItemsLayout()
+            bar.setValue(stay)
         first: dict[str, int] = {}
         for i, s in enumerate(songs if book else ()):
             first.setdefault(initial(s.title), i)
@@ -1178,18 +1265,23 @@ class Console(QMainWindow):
         if lrc is None:
             self.say(tr("Questo brano non ha un testo con i tempi: usa «Cerca testo…» o «Sincronizza testo…»."))
             return
+        if not media.is_file():
+            self.say(tr("File mancante."))
+            return
+        if self.karaoke.kind is not None and not self.ask(
+                tr("Editor dei tempi"), tr("Il brano in corso si ferma. Apro lo stesso l'editor?")):
+            return
+        self._put_back(self._now_item)
         self._start_token += 1
         self._queue_mode = False
         self._set_tempo(0, 100)
-        if not self.karaoke.open_media(media):
-            self.say(tr("File mancante."))
-            return
+        self.karaoke.open_media(media)
         self.karaoke.show_on_best_screen()
         self.player.pause()
-        dlg = TimingEditor(self.player, media, lrc, parent=self)
-        self.timing_dialog = dlg
-        dlg.exec()
-        self.player.stop()
+        self.timing_dialog = TimingEditor(self.player, media, lrc, parent=self)
+        self.timing_dialog.exec()
+        self.timing_dialog = None
+        self._idle(tr("Scegli un brano dalla console"))
 
     def search_lyrics(self) -> None:
         s = self.selected_song()
@@ -1229,9 +1321,8 @@ class Console(QMainWindow):
         s = self.selected_song()
         if not s:
             return
-        ok = QMessageBox.question(self, tr("Rimuovi"),
-                                  tr("Tolgo «{}» dalla libreria e cancello la sua copia?\nIl file originale da cui l'hai importato non viene toccato.", s.label))
-        if ok == QMessageBox.Yes:
+        if self.ask(tr("Rimuovi"),
+                    tr("Tolgo «{}» dalla libreria e cancello la sua copia?\nIl file originale da cui l'hai importato non viene toccato.", s.label)):
             self.library.remove_song(s.id)
             self.refresh_library()
             self.refresh_queue()
@@ -1258,8 +1349,8 @@ class Console(QMainWindow):
             ev.acceptProposedAction()
 
     def start_import(self, paths: list[str]) -> bool:
-        if self._worker is not None and self._worker.isRunning():
-            self.status.setText(tr("C'è già un'importazione in corso"))
+        if self._worker is not None and self._worker.job.is_alive():
+            self.say(tr("C'è già un'importazione in corso"))
             return False
         self._worker = ImportWorker(self.library, [str(p) for p in paths])
         self._worker.progress.connect(self._import_progress)
@@ -1268,7 +1359,7 @@ class Console(QMainWindow):
         self.import_cancel.setVisible(True)
         self.import_bar.setRange(0, 0)
         self.import_label.setText(tr("Importazione…"))
-        self._worker.start()
+        self._worker.job.start()
         return True
 
     def _import_progress(self, done: int, total: int, name: str) -> None:
@@ -1283,26 +1374,43 @@ class Console(QMainWindow):
         extra = rep.errors[:3] + [tr("già presente: {}", d) for d in rep.duplicates[:3]]
         self.import_label.setText(text + ("\n" + "\n".join(extra) if extra else ""))
         self.last_report = rep
-        self.refresh_library()
-        self._fetch_new_covers()
+        self._arrived(rep)
+        self.say(f"{text}. {rep.errors[0]}" if rep.errors else text)
         self.import_finished.emit(rep)
         if self._worker is not None:
-            self._worker.wait()
+            self._worker.job.join()
+
+    def _arrived(self, rep: ImportReport) -> None:
+        self._library_changed()
+        for sid in rep.attached:  # come quando si salva un testo trovato: i soli tempi di riga diventano parola per parola
+            song = self.library.get(sid)
+            if song and needs_word_times(self.library.media_path(song)):
+                self.processing.prepare(sid)
 
     # ------------------------------------------------------------------ coda
     def refresh_queue(self) -> None:
         self._refreshing_queue = True  # non bloccare i segnali del modello: la vista non si aggiornerebbe
+        selected, bar = self._selected_queue_id(), self.queue_list.verticalScrollBar()
+        stay = bar.value()
         self.queue_list.clear()
         for n, q in enumerate(self.library.queue_list(), 1):
             who = q.singer or "—"
             it = QListWidgetItem(f"{n}. {who}: {q.song.label}   (tonalità {q.tone:+d})")
             it.setData(Qt.UserRole, q.id)
             self.queue_list.addItem(it)
+            if q.id == selected:
+                self.queue_list.setCurrentItem(it)
+        self.queue_list.doItemsLayout()
+        bar.setValue(stay)
         self._refreshing_queue = False
+        self._queue_selection_changed()
 
     def _selected_queue_id(self) -> int | None:
         it = self.queue_list.currentItem()
         return it.data(Qt.UserRole) if it else None
+
+    def ask(self, title: str, text: str) -> bool:
+        return QMessageBox.question(self, title, text, QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
 
     def say(self, text: str) -> None:
         self.status.setText(text)
@@ -1340,6 +1448,11 @@ class Console(QMainWindow):
             self.library.queue_remove(qid)
             self.refresh_queue()
 
+    def _ask_clear(self) -> None:
+        n = len(self.library.queue_list())
+        if n and self.ask(tr("Svuota"), tr("Svuoto la coda? Brani in attesa: {}", n)):
+            self.clear_queue()
+
     def clear_queue(self) -> None:
         self.library.queue_clear()
         self.refresh_queue()
@@ -1350,9 +1463,7 @@ class Console(QMainWindow):
             return
         self.library.queue_move(qid, delta)
         self.refresh_queue()
-        for r in range(self.queue_list.count()):
-            if self.queue_list.item(r).data(Qt.UserRole) == qid:
-                self.queue_list.setCurrentRow(r)
+        self.queue_list.scrollToItem(self.queue_list.currentItem())
 
     def _queue_dragged(self, *_):
         if self._refreshing_queue:
@@ -1366,14 +1477,11 @@ class Console(QMainWindow):
         """Passa al prossimo brano della coda (con il cartello del cantante)."""
         item = self.library.queue_pop()
         self.refresh_queue()
+        if item is None:
+            self._idle(tr("La coda è finita.\nAggiungi altri brani!"))
+            return False
         self._start_token += 1
         self._now_item = None
-        if item is None:
-            self._queue_mode = False
-            self.player.stop()
-            self.karaoke.show_interstitial(tr("La coda è finita.\nAggiungi altri brani!"))
-            self.now_label.setText(tr("Nessun brano"))
-            return False
         self._queue_mode = False
         self.player.stop()
         who = f"{item.singer}\n" if item.singer else ""
@@ -1386,6 +1494,35 @@ class Console(QMainWindow):
         else:
             QTimer.singleShot(self.interstitial_ms, lambda: self._card_done(token))
         return True
+
+    def _idle(self, text: str) -> None:
+        """Nessun brano in corso (`text` va sulla finestra karaoke): da qui Play riparte dalla coda."""
+        self._start_token += 1
+        self._now_item = None
+        self._queue_mode = False
+        self.player.stop()
+        self.karaoke.show_interstitial(text)
+        self.now_label.setText(tr("Nessun brano"))
+
+    def _put_back(self, item: QueueItem | None = None) -> None:
+        """Si sta per suonare altro: chi era annunciato dal cartello (o `item`) torna primo in coda."""
+        pending, self._pending = self._pending, None
+        if pending and pending[1] == self._start_token:
+            item = pending[0]
+        if item and self.library.get(item.song.id):
+            self.library.queue_add(item.song.id, item.singer, item.tone, first=True)
+            self.refresh_queue()
+
+    def _song_failed(self) -> None:
+        name, item = self.now_label.text(), self._now_item
+        if self.player.failed == "audio":  # passare al prossimo svuoterebbe la coda senza far cantare nessuno
+            why = tr("L'uscita della musica non risponde: controllala in Impostazioni, «Dispositivi».")
+            self._put_back(item)
+            self._idle(why)
+        else:
+            why = tr("{}: il file è rovinato, non si può suonare.", name)
+            self.play_next() if item else self._idle(why)
+        self.say(why)
 
     def _set_tempo(self, pitch: int, speed: int) -> None:
         for w, v in ((self.pitch, pitch), (self.speed, speed)):
@@ -1411,9 +1548,7 @@ class Console(QMainWindow):
         if qid is None or self._refreshing_queue:
             return
         self.library.queue_set_tone(qid, value)
-        row = self.queue_list.currentRow()
         self.refresh_queue()
-        self.queue_list.setCurrentRow(row)
 
     def _card_done(self, token: int) -> None:
         if token == self._start_token and not self.party_paused:  # in pausa serata il brano aspetta
@@ -1430,7 +1565,7 @@ class Console(QMainWindow):
         path = self.library.media_path(item.song)
         self._set_tempo(item.tone, 100)  # la tonalità scelta in coda; velocità normale
         if not self.karaoke.open_media(path):
-            self.status.setText(tr("File mancante: {}", item.song.label))
+            self.say(tr("File mancante: {}", item.song.label))
             self.play_next()
             return
         self._queue_mode = True
@@ -1443,23 +1578,24 @@ class Console(QMainWindow):
             self.open_path(path)
 
     def open_path(self, path: str) -> bool:
+        if classify(path) is None or not Path(path).is_file():
+            QMessageBox.warning(self, tr("Brano"), tr("Formato non supportato o file mancante."))
+            return False
+        self._put_back()
         self._start_token += 1
         self._queue_mode = False
-        self._set_tempo(0, 100)
-        ok = self.karaoke.open_media(path)
         self._now_item = None
-        if ok:
-            self.now_label.setText(path.replace("\\", "/").rsplit("/", 1)[-1])
-            self.karaoke.show_on_best_screen()
-        else:
-            QMessageBox.warning(self, tr("Brano"), tr("Formato non supportato o file mancante."))
-        return ok
+        self._set_tempo(0, 100)
+        self.karaoke.open_media(path)
+        self.now_label.setText(Path(path).name)
+        self.karaoke.show_on_best_screen()
+        return True
 
     def test_audio(self) -> None:
         try:
             devices.play_test_tone(self._outs.get(self.mic_out.currentData()))
         except Exception as e:
-            self.status.setText(tr("Prova audio non riuscita: {}", e))
+            self.say(tr("Prova audio non riuscita: {}", e))
 
     def _seek(self) -> None:
         d = self.player.duration()
@@ -1473,10 +1609,17 @@ class Console(QMainWindow):
         self.time_label.setText(f"{_mmss(self.player.position() if d > 0 else 0)} / {_mmss(max(d, 0))}")
         self._update_party()
         self._offer_update()
+        self._keep_awake(self.party.isVisible() or (self.karaoke.kind is not None and self.player.is_playing()))
         if self.mic is not None and self.mic.lost:  # un microfono scollegato: si riparte con gli altri
             self._stop_mic()
             self._sync_mic()
-        if self._queue_mode and self.player.finished():
+        if self.timing_dialog is not None:
+            return
+        if self.karaoke.kind is not None and self.player.failed:
+            self._song_failed()
+        elif not self._queue_mode and self.karaoke.kind is not None and self.player.finished():
+            self._idle(tr("Scegli un brano dalla console"))  # finito un file aperto a mano
+        elif self._queue_mode and self.player.finished():
             if self.party_paused:
                 if not self._pause_shown:
                     self._pause_shown = True
@@ -1484,20 +1627,33 @@ class Console(QMainWindow):
             else:
                 self.play_next()  # il brano è finito: avanti col prossimo
 
+    def _keep_awake(self, on: bool) -> None:
+        """Mentre si canta nessuno tocca il PC e Windows spegnerebbe lo schermo (mpv lo evita da solo, ma soltanto coi video)."""
+        if on != self._awake:
+            self._awake = on
+            ctypes.windll.kernel32.SetThreadExecutionState(0x80000003 if on else 0x80000000)  # CONTINUOUS + DISPLAY + SYSTEM
+
     def closeEvent(self, ev) -> None:
+        self._timer.stop()
+        self._keep_awake(False)
+        self._put_back()
+        self._stop_mic()
+        self.hide()  # suono e finestre spariscono subito, le attese qui sotto non si vedono
+        self.party.close()
+        self.karaoke.close()
+        self.player.shutdown()
         if self.updater is not None:
             self.updater.stop()
         self.guest.stop()
-        self.party.close()
-        if self._worker is not None and self._worker.isRunning():
-            self._worker.cancel()
-            self._worker.wait(5000)
         self.manager.pause()
-        self.manager.wait(8000)
         self.processing.stop()
+        self.downloads.close_browsers()
+        for x in (self.manager, self.processing, self.covers, self.lyrics_finder, self.guest, self._worker or self.guest):
+            x.blockSignals(True)  # quello che finisce adesso non ha più a chi dirlo
+        if self._worker is not None and self._worker.job.is_alive():
+            self._worker.cancel()
+            self._worker.job.join(60)  # finisce di copiare il file a cui era arrivata
+        self.manager.wait(8)
         self.processing.wait(3)
-        self._stop_mic()
-        self.karaoke.close()
-        self.player.shutdown()
         self.library.close()
         super().closeEvent(ev)

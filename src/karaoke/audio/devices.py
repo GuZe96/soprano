@@ -1,6 +1,7 @@
 """Elenco dispositivi audio (WASAPI) e prova audio."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 import numpy as np
@@ -57,6 +58,13 @@ def mic_inputs(devs: list[DeviceInfo]) -> dict[str, tuple[int, int]]:
     """Ogni canale di ogni ingresso è un microfono possibile: nome -> (apparecchio, canale)."""
     return {name if d.max_input == 1 else f"{name} · ch {ch + 1}": (d.index, ch)
             for name, d in by_name(devs).items() for ch in range(d.max_input)}
+
+
+def same_cable(mic: str, out: str | None) -> bool:
+    """Un cavo virtuale (VB-CABLE e simili) scelto sia come microfono sia come uscita è un anello: il suono gira sempre più forte."""
+    def cable(name: str) -> str:
+        return re.sub(r"\b(in 16ch|input|output) | · ch \d+$| #\d+$", "", name.lower())
+    return bool(out) and "cable" in cable(out) and cable(mic) == cable(out)
 
 
 def make_test_tone(sample_rate: int, seconds: float = 1.0, freq: float = 440.0) -> np.ndarray:

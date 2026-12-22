@@ -24,7 +24,7 @@ Non serve installare altro. Al primo avvio Soprano scarica da solo libmpv, FFmpe
 
 Windows SmartScreen può avvisare che il programma non è firmato. Clicca «Ulteriori informazioni» e poi «Esegui comunque».
 
-Brani e impostazioni stanno nella cartella `dati`, accanto al programma.
+Brani e impostazioni stanno nella cartella `dati`, accanto al programma. Per tenere i brani altrove, per esempio su un disco esterno: **Impostazioni > Attività > Cambia cartella dei brani…**
 
 ## Aggiornamenti
 
@@ -36,10 +36,12 @@ Soprano controlla se c'è una versione nuova all'avvio e poi ogni 5 minuti. Se c
 
 - Usa **Importa file…** e **Importa cartella…** nel menu **Importa**, oppure trascina file, cartelle o archivi ZIP sulla finestra. I file vengono copiati: gli originali non cambiano.
 - Formati supportati: MP4, MKV, WEBM; MP3, M4A, FLAC o WAV con un file di testo LRC; MP3 con un file CDG.
-- Doppio clic su un brano per metterlo in coda. Oppure scrivi il suo codice di etichetta (per esempio `B3`) nella ricerca e premi Invio.
+- Un file LRC o CDG importato da solo va al brano con lo stesso nome che è già in libreria.
+- Doppio clic su un brano per metterlo in coda. Da tastiera: scrivi nella ricerca e premi Invio quando resta un solo brano, oppure scrivi il suo codice di etichetta (per esempio `B3`). La freccia giù passa all'elenco.
 - Clic destro su un brano per altre azioni: **Cerca testo…** (da LRCLIB), **Editor tempi…**, **Modifica dati…**, **Cambia copertina…**, **Rimuovi dalla libreria**.
 - Ogni brano in coda può avere la sua tonalità. Selezionalo in coda per cambiarne la tonalità in semitoni.
 - Quando aggiungi un testo, Soprano ne sincronizza da solo le parole in background. Se quel testo è di un'altra registrazione, prova gli altri disponibili e lo riaggancia alla voce. Per i brani che hai già: **Importa** > **Sincronizza i testi di tutti i brani**, oppure clic destro, **Sincronizza testo…**
+- Per i brani audio senza testo: **Importa** > **Cerca testi mancanti**. Prende da LRCLIB solo i testi con i tempi, fatti per una versione lunga come la tua.
 - Se il video ha già le parole scritte: clic destro, **Togli testo**. I brani scaricati come **Versione karaoke** non ricevono il testo di Soprano.
 - Per correggere i tempi del testo apri **Editor tempi…**: fai partire il brano e premi **Segna adesso** quando la riga selezionata inizia.
 
@@ -47,13 +49,13 @@ Soprano controlla se c'è una versione nuova all'avvio e poi ogni 5 minuti. Se c
 
 ![Finestra karaoke](docs/images/karaoke-it.png)
 
-- Aprila con **Finestra karaoke**, poi mettila sulla TV o su un secondo schermo.
+- Aprila con **Finestra karaoke**: va da sola sul secondo schermo. Se ne hai altri, o la TV è lo schermo principale, scegli quello giusto in **Impostazioni > Dispositivi**.
 - Si vedono due righe alla volta. Le parole cambiano colore a tempo con la musica. Tra un brano e l'altro si vedono il prossimo cantante e il titolo.
 - F11: schermo intero. Spazio: pausa. Esc: esce dallo schermo intero, oppure chiude la finestra.
 
 ### Microfono
 
-- **Microfono USB nel PC**: fino a 4 microfoni collegati al PC, scelti in **Impostazioni > Dispositivi**. In **Impostazioni > Audio** ognuno ha il suo volume e il suo muto. Soprano aggiunge riverbero, noise gate e filtro anti-ritorno (contro fischi ed eco dalle casse). Per silenziarli usa **Muto microfoni**.
+- **Microfono USB nel PC**: fino a 4 microfoni collegati al PC. La prima volta sono tutti spenti: scegli il tuo in **Impostazioni > Dispositivi**. In **Impostazioni > Audio** ognuno ha il suo volume e il suo muto. Soprano aggiunge riverbero, noise gate e filtro anti-ritorno (contro fischi ed eco dalle casse). Per silenziarli usa **Muto microfoni**.
 - **Mixer (al PC va solo la musica)**: i microfoni vanno al mixer, e il PC manda al mixer solo la musica.
 - Il filtro anti-ritorno non è un cancellatore d'eco. Tieni il microfono lontano dalle casse e il volume non troppo alto.
 
@@ -79,6 +81,8 @@ Usa la scheda **Trova online**. Scrivi un titolo e premi Invio, oppure incolla u
 
 Sotto **Mostra:** scegli **Versione karaoke** o **Originale**. Poi scarica con **Video** (MP4) o **MP3** (solo audio). Per gli originali il testo si cerca da solo su LRCLIB.
 
+YouTube cambia spesso. Se i download smettono di funzionare premi **Aggiorna downloader**, poi chiudi e riapri Soprano.
+
 Scarica solo ciò che hai il diritto di avere: i termini di YouTube vietano i download non autorizzati. Sui siti karaoke accedi e paga tu sul sito: Soprano non salva nessuna password. Chi usa il programma è responsabile di ciò che scarica.
 
 ## Privacy
@@ -92,8 +96,14 @@ Internet si usa solo per:
 - LRCLIB: testi.
 - Hugging Face: il modello per i tempi delle parole (circa 200 MB, solo la prima volta che serve).
 - iTunes e Deezer: copertine dei brani.
+- PyPI: il downloader nuovo, quando premi **Aggiorna downloader**.
 
 La coda dal cellulare funziona solo sul tuo Wi-Fi locale.
+
+## Se qualcosa non va
+
+- Gli errori imprevisti sono scritti nel file `errori.txt`, accanto alle impostazioni (nella versione portable, nella cartella `dati`).
+- Se le impostazioni o l'elenco dei brani si rovinano, Soprano parte lo stesso: mette da parte il file rovinato (`.rovinato`) e rifà l'elenco dalle cartelle dei brani.
 
 ## Limiti noti
 

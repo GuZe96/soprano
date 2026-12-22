@@ -10,9 +10,7 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QHBoxLayo
 
 from karaoke.i18n import tr
 from karaoke.library import covers
-from karaoke.ui.downloads_tab import Task
-
-_running: set = set()  # un QThread distrutto mentre gira chiude l'app: resta qui anche a finestra chiusa
+from karaoke.ui.task import Task
 
 
 class CoverDialog(QDialog):
@@ -23,6 +21,7 @@ class CoverDialog(QDialog):
         self._search_fn = search_fn or covers.candidates
         self._download_fn = download_fn or covers.download
         self._seq = 0  # le risposte di ricerche superate si ignorano
+        self._tasks: list[Task] = []
         self.data: bytes | None = None  # immagine scelta; b"" = togli la copertina
         v = QVBoxLayout(self)
         top = QHBoxLayout()
@@ -61,9 +60,8 @@ class CoverDialog(QDialog):
 
     def _run(self, fn, done) -> None:
         t = Task(fn)
-        _running.add(t)
+        self._tasks.append(t)
         t.result.connect(done)
-        t.finished.connect(lambda: _running.discard(t))
         t.start()
 
     def run_search(self) -> None:

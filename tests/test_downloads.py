@@ -1,3 +1,4 @@
+import sys
 import threading
 
 import pytest
@@ -71,6 +72,8 @@ def test_youtube_url_and_errors():
     assert not is_youtube_url("https://example.com/watch?v=abc") and not is_youtube_url("volare")
     assert "internet" in friendly_error(Exception("Unable to download webpage: getaddrinfo failed"))
     assert "disponibile" in friendly_error(Exception("Video unavailable"))
+    for code in ("403: Forbidden", "429: Too Many Requests"):  # il sito risponde eccome: internet non c'entra
+        assert "rifiutato" in friendly_error(Exception(f"Unable to download webpage: HTTP Error {code} (caused by ...)"))
 
 
 def test_sites_validation_and_filter():
@@ -145,6 +148,25 @@ def test_manager_pause_and_cancel(qtbot, lib):
     assert lib.wish_get(a).status == DONE and lib.wish_get(b).status == DONE
 
 
+def test_song_added_while_the_queue_is_ending_is_not_forgotten(qtbot, lib):
+    """Il brano arriva quando il ciclo ha appena visto la coda vuota ma il suo thread è ancora vivo."""
+    m = DownloadManager(lib, FakeDownloader())
+    wid = lib.wish_add("A", "X", "https://youtu.be/a")[0]
+    real, adding = m._next, []
+
+    def ending():
+        w = real()
+        if w is None and not adding:
+            adding.append(threading.Thread(target=m.enqueue, args=([wid],)))
+            adding[0].start()
+            adding[0].join(0.5)
+        return w
+    m._next = ending
+    m._ensure_running()
+    qtbot.waitUntil(lambda: lib.wish_get(wid).status == DONE, timeout=3000)
+    adding[0].join()
+
+
 def test_manager_cancel_running(qtbot, lib):
     a = lib.wish_add("A", "X", "https://youtu.be/a")[0]
     d = FakeDownloader()
@@ -155,6 +177,20 @@ def test_manager_cancel_running(qtbot, lib):
     m.cancel(a)
     qtbot.waitUntil(lambda: not m.busy, timeout=3000)
     assert lib.wish_get(a).status == TODO and lib.wish_get(a).message == "annullato"
+
+
+def test_cancel_pressed_when_the_file_has_just_arrived(qtbot, lib):
+    a = lib.wish_add("A", "X", "https://youtu.be/a")[0]
+
+    class LastMoment(FakeDownloader):
+        def download(self, *args, **kw):
+            file = super().download(*args, **kw)
+            m.cancel(a)
+            return file
+    m = DownloadManager(lib, LastMoment())
+    with qtbot.waitSignal(m.finished_all, timeout=5000):
+        m.enqueue([a])
+    assert lib.wish_get(a).status == TODO and lib.wish_get(a).message == "annullato" and lib.count() == 0
 
 
 def test_lrclib_parse_save_and_dialog(qtbot, tmp_path):
@@ -210,6 +246,40 @@ def test_download_finds_file_with_brackets_in_name(monkeypatch, tmp_path):
     monkeypatch.setattr(yt_dlp, "YoutubeDL", Fake)
     got = YtDlpDownloader().download("u", tmp_path, base, lambda *a: None, lambda: False)
     assert got.name == f"{base}.mp4"
+
+
+def test_download_gives_the_new_file_and_not_leftovers(monkeypatch, tmp_path):
+    """Un download interrotto lascia pezzi con lo stesso nome: il brano consegnato deve essere quello finito adesso."""
+    import yt_dlp
+    from karaoke.downloads.ytdlp_backend import YtDlpDownloader
+    base = "Dr. Dre - Song"
+    for left in (f"{base}.f137.mp4", f"{base}.f251.webm.part", f"{base}.m4a", f"{base}.temp.mp4"):
+        (tmp_path / left).write_bytes(b"vecchio")
+    made = []
+
+    class Fake:
+        def __init__(self, opts): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def download(self, urls): (tmp_path / f"{base}{made[-1]}").write_bytes(b"x")
+
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", Fake)
+    for ext, fmt in ((".mp3", "mp3"), (".webm", "video"), (".mp4", "video")):
+        made.append(ext)
+        assert YtDlpDownloader().download("u", tmp_path, base, lambda *a: None, lambda: False, fmt=fmt).name == base + ext
+
+
+def test_h264_is_preferred_at_the_same_size():
+    """A parità di righe YouTube dà AV1, che molti PC decodificano solo a fatica col processore."""
+    import yt_dlp
+    from karaoke.downloads.ytdlp_backend import VIDEO_SORT, video_format
+    formats = [{"format_id": f"{codec}-{h}", "url": "http://x", "ext": "mp4", "vcodec": codec, "acodec": "none", "height": h,
+                "width": h * 16 // 9, "tbr": h, "fps": 25} for h in (720, 1080, 2160) for codec in ("avc1.640028", "av01.0.08M.08")
+               if not (h == 2160 and codec.startswith("avc1"))]
+    formats.append({"format_id": "a", "url": "http://x", "ext": "m4a", "vcodec": "none", "acodec": "mp4a.40.2", "tbr": 128})
+    with yt_dlp.YoutubeDL({"quiet": True, "format": video_format(1080), "format_sort": VIDEO_SORT, "simulate": True}) as y:
+        got = y.process_ie_result({"id": "1", "title": "t", "formats": formats, "extractor": "x", "webpage_url": "http://x"}, download=False)
+    assert [f["format_id"] for f in got["requested_formats"]] == ["avc1.640028-1080", "a"]
 
 
 def make_tab(qtbot, lib, downloader=None):
@@ -295,3 +365,85 @@ def test_lyrics_of_the_same_length_come_first():
     assert [x.id for x in lrclib.by_duration(r, 200.4)] == [3, 2, 4, 1]
     assert lrclib.by_duration(r, 0) == r
     assert lrclib.fits(r[2], 200.4) and not lrclib.fits(r[1], 200.4) and lrclib.fits(r[3], 200.4)
+
+
+# --- yt-dlp aggiornabile anche nell'exe
+@pytest.fixture
+def exe(monkeypatch, tmp_path):
+    """Finge di essere nell'exe, con la cartella dei programmi in tmp_path; poi rimette i moduli com'erano."""
+    from karaoke.downloads import ytdlp_backend as yb
+    ours = lambda: [m for m in sys.modules if m.partition(".")[0] in ("yt_dlp", "yt_dlp_ejs")]
+    before, path = {m: sys.modules.pop(m) for m in ours()}, list(sys.path)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(yb.deps, "bin_dir", lambda: tmp_path / "bin")
+    (tmp_path / "bin").mkdir()
+    yield yb
+    for m in ours():
+        del sys.modules[m]
+    sys.modules.update(before)
+    sys.path[:] = path
+
+
+def fake_version(folder, version, code=""):
+    (folder / "yt_dlp").mkdir(parents=True)
+    (folder / "yt_dlp" / "__init__.py").write_text(f"{code}\nclass YoutubeDL:\n    who = '{version}'\n", encoding="utf-8")
+    (folder / "yt_dlp" / "version.py").write_text(f"__version__ = '{version}'\n", encoding="utf-8")
+
+
+def test_newer_downloader_is_used_and_old_ones_are_thrown_away(exe, tmp_path):
+    for v in ("2020.01.01", "9998.12.30", "9999.1.2"):
+        fake_version(tmp_path / "bin" / f"yt-dlp-{v}", v)
+    assert exe.youtube_dl().who == "9999.1.2" and exe.youtube_dl().who == "9999.1.2"
+    assert [p.name for p in (tmp_path / "bin").iterdir()] == ["yt-dlp-9999.1.2"]
+
+
+def test_downloader_that_does_not_start_leaves_the_included_one(exe, tmp_path):
+    fake_version(tmp_path / "bin" / "yt-dlp-9999.1.2", "9999.1.2", "from . import version\nimport modulo_che_non_esiste")
+    assert not hasattr(exe.youtube_dl(), "who")
+    assert "bin" not in str(sys.modules["yt_dlp"].version.__file__) and not any("9999" in p for p in sys.path)
+
+
+def test_update_of_the_downloader_in_the_exe(exe, tmp_path, monkeypatch):
+    import hashlib
+    import zipfile
+    wheels = {}
+
+    def wheel(name, version, needs=(), python=">=3.11"):
+        with zipfile.ZipFile(tmp_path / "w", "w") as z:
+            z.writestr(f"{name}/__init__.py", "class YoutubeDL:\n    who = 'nuovo'\n")
+            z.writestr(f"{name}-{version}.data/data/share/altro.txt", "x")
+        data = (tmp_path / "w").read_bytes()
+        wheels[f"https://f/{name}.whl"] = data
+        return {"info": {"version": version, "requires_python": python, "requires_dist": list(needs)},
+                "urls": [{"packagetype": "sdist", "url": "https://f/x.tar.gz", "digests": {"sha256": "0"}},
+                         {"packagetype": "bdist_wheel", "url": f"https://f/{name}.whl",
+                          "digests": {"sha256": hashlib.sha256(data).hexdigest()}}]}
+
+    index = {"yt-dlp": wheel("yt_dlp", "9999.01.02", ["requests", 'yt-dlp-ejs==0.9.7; extra == "default"']),
+             "yt-dlp-ejs/0.9.7": wheel("yt_dlp_ejs", "0.9.7")}
+    monkeypatch.setattr(exe, "_pypi", lambda name: index[name])
+
+    def download(url, dest, sha256, progress, stopped):
+        assert hashlib.sha256(wheels[url]).hexdigest() == sha256
+        dest.write_bytes(wheels[url])
+    monkeypatch.setattr(exe.deps, "download", download)
+
+    text = exe.update_downloader()
+    assert "9999.01.02" in text and "prossima apertura" in text
+    folder, = (tmp_path / "bin").iterdir()  # niente resti
+    assert folder.name == "yt-dlp-9999.01.02" and {p.name for p in folder.iterdir()} == {"yt_dlp", "yt_dlp_ejs"}
+    assert exe.youtube_dl().who == "nuovo"  # non ancora usato in questa apertura: vale subito
+
+    wheels.clear()  # adesso è l'ultimo: non si riscarica niente
+    assert "già" in exe.update_downloader()
+    index["yt-dlp"]["info"].update(version="9999.03.01", requires_python=">=3.99")
+    with pytest.raises(DownloadError, match="Soprano"):
+        exe.update_downloader()
+
+
+def test_update_without_internet_says_so(exe, monkeypatch):
+    def no_net(*a, **k):
+        raise OSError("<urlopen error [Errno 11001] getaddrinfo failed>")
+    monkeypatch.setattr(exe.urllib.request, "urlopen", no_net)
+    with pytest.raises(DownloadError, match="connessione"):
+        exe.update_downloader()

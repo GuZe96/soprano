@@ -24,7 +24,7 @@ You do not need to install anything else. On the first start, Soprano downloads 
 
 Windows SmartScreen may warn that the program is not signed. Click "More info" and then "Run anyway".
 
-Songs and settings are kept in the `dati` folder next to the program.
+Songs and settings are kept in the `dati` folder next to the program. To keep the songs somewhere else, for example on an external disk: **Settings > Activity > Change the songs folder…**
 
 ## Updates
 
@@ -36,10 +36,12 @@ Soprano checks for a new version when it starts and then every 5 minutes. If the
 
 - Use **Import files…** and **Import folder…** in the **Import** menu, or drag files, folders or ZIP archives onto the window. Files are copied; your originals are not changed.
 - Supported formats: MP4, MKV, WEBM; MP3, M4A, FLAC or WAV with an LRC lyrics file; MP3 with a CDG file.
-- Double-click a song to add it to the queue. Or type its label code (for example `B3`) in the search box and press Enter.
+- An LRC or CDG file imported on its own goes to the song with the same name that is already in the library.
+- Double-click a song to add it to the queue. From the keyboard: type in the search box and press Enter when only one song is left, or type its label code (for example `B3`). The down arrow moves to the list.
 - Right-click a song for more actions: **Find lyrics…** (from LRCLIB), **Timing editor…**, **Edit details…**, **Change cover…**, **Remove from library**.
 - Each song in the queue can have its own key. Select it in the queue to change its key in semitones.
 - When you add lyrics, Soprano syncs the words by itself in the background. If those lyrics come from another recording, it tries the others available and moves them onto the voice. For songs you already have: **Import** > **Sync the lyrics of every song**, or right click, **Sync lyrics…**
+- For audio songs without lyrics: **Import** > **Find missing lyrics**. It takes from LRCLIB only lyrics that have times and were made for a version as long as yours.
 - If the video already shows the words: right click, **Remove lyrics**. Songs downloaded as **Karaoke version** don't get Soprano's lyrics.
 - To fix the timing of the lyrics, open **Timing editor…**: play the song and press **Mark now** when the selected line starts.
 
@@ -47,13 +49,13 @@ Soprano checks for a new version when it starts and then every 5 minutes. If the
 
 ![Karaoke window](docs/images/karaoke-en.png)
 
-- Open it with **Karaoke window**, then put it on the TV or on a second screen.
+- Open it with **Karaoke window**: it goes to the second screen by itself. If you have more screens, or the TV is the main one, choose the right screen in **Settings > Devices**.
 - Two lines are shown at a time. The words change colour in time with the music. Between songs, the next singer and the title are shown.
 - F11: full screen. Space: pause. Esc: leaves full screen, or closes the window.
 
 ### Microphone
 
-- **USB microphone in this PC**: up to 4 microphones plugged into the PC, chosen in **Settings > Devices**. In **Settings > Sound** each one has its own volume and mute. Soprano adds reverb, a noise gate and a feedback filter (against whistles and echo from the speakers). Use **Mute microphones** to mute them.
+- **USB microphone in this PC**: up to 4 microphones plugged into the PC. The first time they are all off: choose yours in **Settings > Devices**. In **Settings > Sound** each one has its own volume and mute. Soprano adds reverb, a noise gate and a feedback filter (against whistles and echo from the speakers). Use **Mute microphones** to mute them.
 - **Mixer (this PC only plays the music)**: the microphones go to a mixer, and the PC sends only the music to it.
 - The feedback filter is not an echo canceller. Keep the microphone away from the speakers and the volume not too high.
 
@@ -79,6 +81,8 @@ Use the **Find online** tab. Type a title and press Enter, or paste a YouTube li
 
 Under **Show:** choose **Karaoke version** or **Original**. Then download with **Video** (MP4) or **MP3** (audio only). For originals, the lyrics are searched for by themselves on LRCLIB.
 
+YouTube changes often. If downloads stop working, press **Update downloader**, then close Soprano and open it again.
+
 Download only what you have the right to download. YouTube's terms forbid unauthorised downloads. For karaoke sites, sign in and pay on the site yourself: Soprano does not save any password. Whoever uses the program is responsible for what they download.
 
 ## Privacy
@@ -92,8 +96,14 @@ The internet is used only for:
 - LRCLIB: lyrics.
 - Hugging Face: the word timing model (about 200 MB, only the first time it is needed).
 - iTunes and Deezer: album covers.
+- PyPI: the new downloader, when you press **Update downloader**.
 
 The phone queue works only on your own local Wi-Fi.
+
+## If something goes wrong
+
+- Unexpected errors are written to the file `errori.txt`, next to the settings (in the portable version, in the `dati` folder).
+- If the settings or the list of songs get damaged, Soprano still starts: it puts the damaged file aside (`.rovinato`) and rebuilds the list from the song folders.
 
 ## Known limits
 

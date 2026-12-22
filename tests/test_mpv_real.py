@@ -57,6 +57,28 @@ def test_pitch_and_speed_do_not_break_playback(sample):
         p.shutdown()
 
 
+def test_broken_file_and_dead_output_are_told_apart(sample, tmp_path):
+    bad = tmp_path / "rotto.mp3"
+    bad.write_bytes(b"non e' musica" * 500)
+    p = MpvPlayer(ao="null")
+    try:
+        p.load(str(bad), video=False)
+        assert wait(lambda: p.failed == "file")
+        p.load(str(sample), video=False)
+        assert p.failed == "" and wait(lambda: p.position() > 0.3)
+        p.stop()
+        time.sleep(0.2)
+        assert p.failed == "" and not p.finished()
+    finally:
+        p.shutdown()
+    p = MpvPlayer(ao="pcm", ao_pcm_file=str(tmp_path / "manca" / "x.wav"))  # un'uscita che non si apre
+    try:
+        p.load(str(sample), video=False)
+        assert wait(lambda: p.failed == "audio")
+    finally:
+        p.shutdown()
+
+
 def test_load_after_mpv_core_died(sample):
     p = MpvPlayer(ao="null")
     try:

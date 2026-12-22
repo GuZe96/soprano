@@ -7,6 +7,8 @@ from karaoke.i18n import tr
 
 
 class Player(Protocol):
+    failed: str  # "" = tutto bene, "file" = non si può leggere, "audio" = l'uscita audio non si apre
+
     def load(self, path: str, video: bool, wid: int | None = None) -> None: ...
     def play(self) -> None: ...
     def pause(self) -> None: ...
@@ -38,14 +40,15 @@ class FakePlayer:
         self.device = "auto"
         self.pitch = 0
         self.speed = 1.0
+        self.failed = ""
 
     def load(self, path, video, wid=None):
-        self.path, self.video, self._pos, self._playing = path, video, 0.0, True
+        self.path, self.video, self._pos, self._playing, self.failed = path, video, 0.0, True, ""
 
     def play(self): self._playing = True
     def pause(self): self._playing = False
     def toggle(self): self._playing = not self._playing
-    def stop(self): self._playing, self._pos = False, 0.0
+    def stop(self): self._playing, self._pos, self.failed = False, 0.0, ""
     def seek(self, seconds): self._pos = min(max(seconds, 0.0), self._duration)
     def position(self): return self._pos
     def duration(self): return self._duration

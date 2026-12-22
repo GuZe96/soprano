@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import os
 import re
+from functools import lru_cache
 
 from PySide6.QtCore import QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QImageReader, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate
 
 from karaoke.ui.icons import draw_star
@@ -16,7 +17,7 @@ _SONG = re.compile(r"^(★ )?(.*?)\s+\[([^\]]*)\]$")
 _QUEUE = re.compile(r"^(\d+)\. (.*?): (.*?)\s+\(tonalità ([+-]?\d+)\)$")
 _CODE = re.compile(r"([A-Z]{1,2})([1-9])")
 COVER_ROLE = Qt.UserRole + 1  # percorso di cover.jpg
-_arts: dict[tuple[str, int], QPixmap] = {}
+ART = 300  # lato in pixel: il disco è di 132, il doppio sugli schermi ingranditi
 
 
 def song_code(song_id: int) -> str:
@@ -38,16 +39,23 @@ def song_id(code: str) -> int | None:
     return (n - 1) * 9 + int(m.group(2))
 
 
+@lru_cache(maxsize=300)  # circa 100 MB: più di quante ne stanno su uno schermo grande
+def _art(path: str, _changed: int) -> QPixmap:
+    r = QImageReader(path)
+    size = r.size()
+    if min(size.width(), size.height()) > ART:
+        r.setScaledSize(size.scaled(ART, ART, Qt.KeepAspectRatioByExpanding))
+    return QPixmap.fromImageReader(r)
+
+
 def load_art(path: str | None) -> QPixmap | None:
+    if not path:
+        return None
     try:
-        key = (path, os.stat(path).st_mtime_ns) if path else None
+        art = _art(path, os.stat(path).st_mtime_ns)
     except OSError:
         return None
-    if key is None:
-        return None
-    if key not in _arts:
-        _arts[key] = QPixmap(path)
-    return None if _arts[key].isNull() else _arts[key]
+    return None if art.isNull() else art
 
 
 def draw_art(p: QPainter, art: QPixmap, rect: QRectF) -> None:

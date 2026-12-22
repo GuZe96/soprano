@@ -58,18 +58,16 @@ def align(logp: np.ndarray, words: list[str], vocab: dict[str, int], blank: int 
     if L >= 2:
         skip2[3::2] = aarr[:-1] != aarr[1:]
 
-    # Emissioni: ogni stato emette solo il suo simbolo o il blank.
-    emit = np.empty((T, S))
-    emit[:, 0::2] = logp[:, blank][:, None]  # stati pari: solo blank
-    emit[:, 1::2] = logp[:, chars]  # stati dispari: il proprio simbolo
+    # Ogni stato emette solo il suo simbolo o il blank.
+    cols = np.full(S, blank)
+    cols[1::2] = aarr
 
-    delta = np.full((T, S), neg)
+    # Si tiene solo il fotogramma prima: un brano intero (T, S) di probabilità occuperebbe gigabyte.
+    prev = np.full(S, neg)
+    prev[:2] = logp[0, cols[:2]]
     bp = np.zeros((T, S), dtype=np.int8)  # 0=resta, 1=+1, 2=+2
-    delta[0, 0] = emit[0, 0]
-    delta[0, 1] = emit[0, 1]
 
     for t in range(1, T):
-        prev = delta[t - 1]
         c0 = prev
         c1 = np.empty(S)
         c1[0] = neg
@@ -79,11 +77,11 @@ def align(logp: np.ndarray, words: list[str], vocab: dict[str, int], blank: int 
         c2[2:] = prev[:-2]
         c2 = np.where(skip2, c2, neg)
         m = np.maximum(np.maximum(c0, c1), c2)
-        delta[t] = m + emit[t]
         bp[t] = np.argmax(np.stack((c0, c1, c2)), axis=0)
+        prev = m + logp[t, cols]
 
     # Gli ultimi stati accettati sono l'ultimo carattere o il blank finale.
-    last = delta[T - 1]
+    last = prev
     s = int(2 * L - 1) if last[2 * L - 1] >= last[2 * L] else int(2 * L)
     if not np.isfinite(last[s]):
         return [None] * len(words)

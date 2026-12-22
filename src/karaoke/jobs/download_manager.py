@@ -105,12 +105,15 @@ class DownloadManager(QObject):
         return None
 
     def _loop(self) -> None:
-        while not self._paused:
-            w = self._next()
-            if w is None:
-                self.finished_all.emit()
-                return
+        while True:
+            with self._lock:
+                w = None if self._paused else self._next()
+                if w is None:
+                    self._thread = None  # chi accoda da adesso deve avviarne uno nuovo
+                    break
             self._run_one(w)
+        if not self._paused:
+            self.finished_all.emit()
 
     def wait(self, timeout: float | None = None) -> None:
         t = self._thread
@@ -130,6 +133,8 @@ class DownloadManager(QObject):
             file = self.downloader.download(
                 w.url, job_dir, base, lambda f, t: self.progress.emit(w.id, f, t), lambda: self._cancel_current,
                 fmt=w.fmt, height=w.height)
+            if self._cancel_current:  # annullato (o programma chiuso) proprio mentre finiva
+                raise Cancelled()
             self.progress.emit(w.id, 1.0, tr("importo in libreria…"))
             final = job_dir / f"{base}{file.suffix}"
             if file != final:

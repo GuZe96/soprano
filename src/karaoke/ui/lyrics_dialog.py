@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QHBoxLayout, QLabel, Q
 
 from karaoke.i18n import tr
 from karaoke.lyrics import lrclib
-from karaoke.ui.downloads_tab import Task
+from karaoke.ui.task import Task
 
 
 class LyricsSearchDialog(QDialog):
@@ -52,12 +52,13 @@ class LyricsSearchDialog(QDialog):
 
     def run_search(self) -> None:
         self.msg.setText(tr("Cerco…"))
-        t = Task(lambda: self._search_fn(self.query.text()))
+        query = self.query.text()
+        t = Task(lambda: self._search_fn(query))
         self._tasks.append(t)
 
         def done(res, err):
-            self._tasks.remove(t)
-            self.fill(res or [], err)
+            if t is self._tasks[-1]:  # le risposte di ricerche superate si ignorano
+                self.fill(res or [], err)
         t.result.connect(done)
         t.start()
 
