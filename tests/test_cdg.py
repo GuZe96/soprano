@@ -75,6 +75,17 @@ def test_seek_backwards_rewinds():
     assert d.render_to(3.0)[0, 0] == 6
 
 
+def test_changed_only_when_there_is_something_new_to_draw():
+    d = CdgDecoder(b"".join([bytes([9, 1]) + b"\0" * 22] + [b"\0" * PACKET] * (2 * PPS)))
+    d.render_to(1)
+    assert d.changed
+    d.changed = False
+    d.render_to(2)
+    assert not d.changed  # solo pacchetti vuoti
+    d.render_to(0.5)
+    assert d.changed  # tornando indietro si ridisegna
+
+
 def test_frame_rgb_shape_and_duration():
     d = dec(colors(30, (15, 0, 0)), pkt(1, bytes([0])))
     run(d)

@@ -32,7 +32,7 @@ Fino alla 1.0.0 si chiamava «Karaoke in famiglia»; il pacchetto Python si chia
 - `importer/importer.py`: file, cartelle, ZIP; abbina `.lrc`/`.cdg` con lo stesso nome, anche da soli se il brano è già in libreria. Doppione =
   stesso artista+titolo normalizzati.
 - `player/`: mpv e decoder CD+G; `failed` dice se non suona per colpa del file (si passa al prossimo) o dell'uscita audio (la coda resta).
-- `ui/console.py` è la finestra principale: `song_list.py` (etichette a due canzoni nel juke-box), `who_bar.py` («chi la canta?»), `queue_panel.py` (microfono e
+- `ui/console.py` è la finestra principale: `song_list.py` (i brani), `who_bar.py` («chi la canta?»), `queue_panel.py` (microfono e
   coda), `mixer.py`, `song_bar.py`. `ui/karaoke_window.py` è la finestra della TV, disegnata da `lyrics_view.py`. Il modo serata non c'è più.
 - `downloads/` + `jobs/download_manager.py`: YouTube (video fino a 1080p, H.264 se c'è, o MP3), un brano alla volta. Nell'exe «Aggiorna downloader»
   mette yt-dlp in `bin\yt-dlp-<versione>`, usato dalla prossima apertura: yt-dlp si prende sempre da `youtube_dl()`.
@@ -53,8 +53,8 @@ Fino alla 1.0.0 si chiamava «Karaoke in famiglia»; il pacchetto Python si chia
   la finestra karaoke deve solo nasconderla: distruggerla uccide mpv (`MpvPlayer._ensure` lo ricrea).
 - **Testo**: la riga da cantare e quella dopo, che sale al suo posto. `.lrc` a parole, con sillabe `<t>al<t>tri`; prefissi `M:`/`F:`/`D:` (o `v1:`/`v2:`/`v3:`) per i duetti.
   Il ritardo testo (ms, anche negativo) si applica al tempo del lettore, anche per il CDG.
-- **Tempi parola per parola** (`lyrics/aligner.py`, `word_timing.py`, `ctc.py`): modello ONNX da 197 MB scaricato al primo uso, solo processore. Parte da
-  solo quando si salva un testo con i tempi di riga. Una riga cambia solo se riconosciuta bene (`MIN_SCORE`), un brano solo se lo è almeno 1 riga su 4
+- **Tempi parola per parola** (`lyrics/aligner.py`, `word_timing.py`, `ctc.py`): modello ONNX da 197 MB scaricato al primo uso, solo processore: un core a priorità minima
+  (circa un minuto a brano), perché gira mentre si usa il programma. Parte da solo quando si salva un testo con i tempi di riga. Una riga cambia solo se riconosciuta bene (`MIN_SCORE`), un brano solo se lo è almeno 1 riga su 4
   (`MIN_GOOD`). Prima il testo si sposta sulla voce di questa registrazione, anche a pezzi (`shift.py`); se non basta prova gli altri di LRCLIB. All'avvio
   parte da solo per i brani con i soli tempi di riga (`sync_all(quiet=True)`); quelli già provati hanno `[re:Soprano]` nel file.
 - **Testi senza tempi**: WhisperX, facoltativo (`tools\install_ai.py`) ed escluso dall'exe. Con i ritornelli ripetuti sbaglia: i tempi vanno controllati.

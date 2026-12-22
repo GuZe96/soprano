@@ -31,6 +31,23 @@ def test_audio_with_lrc_advances_text(qtbot, samples):
     assert w.grab().width() > 0  # il disegno non solleva errori
 
 
+def test_paused_song_is_not_redrawn_forever(qtbot, samples, monkeypatch):
+    pl = FakePlayer(24)
+    w = KaraokeWindow(pl)
+    qtbot.addWidget(w)
+    w._timer.stop()
+    w.open_media(samples["mp3"])
+    pl.position = lambda: 9.0
+    drawn = []
+    monkeypatch.setattr(w.lyrics_view, "update", lambda: drawn.append(1))
+    for _ in range(100):
+        w.tick()
+    assert 20 < len(drawn) < 40  # il tempo di finire le animazioni
+    pl.position = lambda: 12.0  # spostata a mano mentre è in pausa
+    w.tick()
+    assert w.lyrics_view._still == 0 and w.lyrics_view._pos == 12.0
+
+
 def test_delay_shifts_text(qtbot, samples):
     pl = FakePlayer(24)
     w = KaraokeWindow(pl, delay_ms=1000)
@@ -732,7 +749,7 @@ def test_title_with_colon_is_not_taken_for_a_singer(qtbot, tmp_path, samples):
     assert (c.now_card.singer, c.now_card.title) == ("Notte: dal vivo", "I Fari") and c.karaoke.lyrics_view._singer == ""
 
 
-def test_strips_pair_songs_of_the_same_artist_and_fit(qtbot, tmp_path):
+def test_labels_fit_in_columns_and_can_be_picked(qtbot, tmp_path):
     from PySide6.QtCore import Qt
     c = make_console(qtbot, tmp_path)
     for i, (artist, title) in enumerate((("ABBA", "Fernando"), ("ABBA", "Mamma Mia"), ("ABBA", "Waterloo"), ("Mina", "Ancora"))):
@@ -744,19 +761,23 @@ def test_strips_pair_songs_of_the_same_artist_and_fit(qtbot, tmp_path):
         c.resize(w, 800)
         qtbot.wait(80)
         assert all(rect(i).left() >= 0 and rect(i).right() <= c.song_list.viewport().width() for i in range(4))
-        assert rect(0).left() == rect(1).left() and rect(1).top() > rect(0).top()  # sulla stessa etichetta
-        assert rect(2).left() > rect(0).left()  # la terza da sola, sull'etichetta dopo
+        assert rect(1).left() > rect(0).right() and rect(1).top() == rect(0).top()  # una canzone per etichetta, affiancate
         assert not c.grab().isNull()
     qtbot.mouseClick(c.song_list.viewport(), Qt.LeftButton, pos=rect(3).center())
     assert c.selected_song().title == "Ancora"
-    asked = []
-    c.search_online = asked.append
-    below = rect(2).center()
-    below.setY(rect(1).center().y())
-    c.song_list.more_of.disconnect()
-    c.song_list.more_of.connect(asked.append)
-    qtbot.mouseClick(c.song_list.viewport(), Qt.LeftButton, pos=below)
-    assert asked == ["ABBA"]  # il posto vuoto propone un'altra canzone dello stesso artista
+
+
+def test_clear_button_is_centred_in_the_search_field(qtbot, tmp_path):
+    from PySide6.QtWidgets import QToolButton
+    from karaoke.ui import theme
+    c = make_console(qtbot, tmp_path)
+    c.show()
+    c.search.setText("sad")
+    x = c.search.findChild(QToolButton)
+    for name in theme.THEMES:
+        c.set_theme(name)
+        qtbot.wait(20)
+        assert abs(x.geometry().center().y() - c.search.rect().center().y()) <= 1 and c.search.rect().contains(x.geometry()), name
 
 
 def test_tv_background_image_and_duet_setting(qtbot, tmp_path, samples):
@@ -1207,10 +1228,10 @@ def test_simple_view_sings_with_one_click(qtbot, tmp_path):
     assert not c.mic_mute.isHidden()  # il muto acceso si deve vedere
     for i in range(c.looks.count()):
         c.looks.setCurrentRow(i)
-        assert not c.grab().isNull() and not c.song_list.strips
+        assert not c.grab().isNull()
     c.view_box.setCurrentIndex(0)
     c.looks.setCurrentRow(0)
-    assert c.song_list.viewport().x() == edge and c.song_list.strips and not c.mixer_btn.isHidden() and c.mics_btn.isHidden() and not c.mic_mute.isHidden()
+    assert c.song_list.viewport().x() == edge and not c.mixer_btn.isHidden() and c.mics_btn.isHidden() and not c.mic_mute.isHidden()
 
 
 def test_simple_view_with_a_queue_left_from_before(qtbot, tmp_path):
@@ -1249,7 +1270,6 @@ def test_artists_in_other_alphabets_stay_apart(qtbot, tmp_path):
         c.library.add_song(f"Brano {i}", artist, "audio", f"songs/{i}", f"{i}.mp3")
     c.refresh_library()
     assert [c.song_list.item(i).text().split(" - ")[0] for i in range(4)] == ["Mina", "Кино", "Мираж", "Мираж (live)"]
-    assert c.song_list._strips == [[0], [1], [2, 3]]
     path = tmp_path / "libretto.pdf"
     write_booklet(str(path), c.library.search())
     doc = QPdfDocument()

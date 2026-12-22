@@ -483,7 +483,6 @@ EN: dict[str, str] = {
         "the file is open in another program, or the folder can't be written to",
     "Senza artista": "No artist",
     "Altre canzoni di questo artista…": "More songs by this artist…",
-    "un'altra di {}?": "another one by {}?",
     "senza parole": "no lyrics",
     "Qui ci saranno i tuoi brani.\nScrivi un titolo in alto e premi Invio, o trascina qui i file.":
         "Your songs will be here.\nType a title above and press Enter, or drop files here.",

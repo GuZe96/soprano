@@ -1,4 +1,4 @@
-"""Brani (tranne le etichette del juke-box: song_list.py) e coda, disegnati a mano."""
+"""Brani e coda, disegnati a mano."""
 from __future__ import annotations
 
 import os
@@ -66,19 +66,16 @@ class SongDelegate(_Base):
     busy = False  # vista semplice: c'è già una canzone, quindi il tasto mette in coda
 
     def sizeHint(self, option, index) -> QSize:
-        min_w, h = ROWS.get("simple" if self.simple else self.theme.look, (240, 41))[:2]
+        min_w, h = ROWS["simple" if self.simple else self.theme.look][:2]
         w = option.widget.viewport().width() - (0 if self.simple else 16) if option.widget is not None else 250  # Qt tiene posto per la barra
         return QSize(w // max(1, w // min_w) if min_w else w, h)
 
     def paint(self, p: QPainter, opt, index) -> None:
         t, look = self.theme, "simple" if self.simple else self.theme.look
-        if look not in ROWS:
-            return
         p.save()
         fav, artist, title, kind, code = parse_song(index)
         n, letter = index.row(), ""
-        if self.simple and self.parent().wordless(index.data(Qt.UserRole)):
-            artist = f"{artist} · {tr('senza parole')}" if artist else tr("senza parole")
+        note = tr("senza parole") if look in ("simple", "juke") and self.parent().wordless(index.data(Qt.UserRole)) else ""
         if look == "book":
             letter = initial(title)
             if n and initial(parse_song(index.siblingAtRow(n - 1))[2]) == letter:
@@ -86,7 +83,7 @@ class SongDelegate(_Base):
         ROWS[look][2](p, QRectF(opt.rect), t, Row(
             index.data(CODE_ROLE) or 0, n, fav, artist, title, kind, code, bool(opt.state & QStyle.State_Selected),
             bool(opt.state & QStyle.State_MouseOver), load_art(index.data(COVER_ROLE)) if look == "tape" else None, letter,
-            tr("Metti in coda") if self.busy else tr("Canta")))
+            tr("Metti in coda") if self.busy else tr("Canta"), note))
         p.restore()
 
 

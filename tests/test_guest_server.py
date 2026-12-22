@@ -43,6 +43,7 @@ def test_requires_token_and_serves_page(srv):
     assert "%%" not in text and 'id="queue"' in text and 'id="list"' in text
     assert _call(base + f"/font?k={s.token}")[0] == 200 and _call(base + "/font")[0] == 403
     assert "Nessun brano trovato" in text
+    assert '["Versione karaoke","Originale"]' in text  # si sceglie quale scaricare
 
 
 def test_search_and_add_to_queue_with_limits(srv, qtbot):

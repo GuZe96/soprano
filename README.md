@@ -77,7 +77,7 @@ Soprano checks for a new version when it starts and then every 5 minutes. If the
 
 Press **Show the QR on TV**. Guests scan the code with their phone while on the same Wi-Fi as the PC, type their name and pick a song. The phone tells them how many songs are left before their turn.
 
-If a song is not there they can search YouTube and have the PC download it: when it is ready it goes in the queue under their name. The phone shows the progress, and they can change their mind. Each phone can have 2 songs on the way, 10 in all, and each song can be up to 15 minutes long.
+If a song is not there they can search YouTube, choose between the karaoke version and the original, and have the PC download it: when it is ready it goes in the queue under their name. The phone shows the progress, and they can change their mind. Each phone can have 2 songs on the way, 10 in all, and each song can be up to 15 minutes long.
 
 Guests can't delete or start anything. Use **Turn off** to stop the service. Windows may ask to allow the network: choose private networks.
 

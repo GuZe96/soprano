@@ -375,6 +375,7 @@ QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QTextEdit, QPlainTextEdit {{ bac
     border: 2px solid {CHROME_DARK}; border-radius: 2px; padding: 6px 8px; min-height: 20px;
     selection-background-color: {t.accent}; selection-color: {t.on_accent}; }}
 QLineEdit#bigsearch {{ font-size: {_px(18)}px; font-weight: bold; padding: 8px 14px; border-color: {t.well}; min-height: 28px; }}
+QLineEdit QToolButton {{ min-height: 0; padding: 0; border: none; }}  /* la x: con le misure degli altri tasti finisce in basso */
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QTextEdit:focus,
 QLineEdit#bigsearch:focus {{ border: 2px solid {t.on_cab_mark}; }}
 QDialog QLineEdit:focus, QDialog QSpinBox:focus, QDialog QDoubleSpinBox:focus, QDialog QComboBox:focus,

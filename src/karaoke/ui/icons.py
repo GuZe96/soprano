@@ -67,6 +67,10 @@ def icon(name: str, color: str, size: int = 28) -> QIcon:
         p.setPen(QPen(c, s * 0.11, Qt.SolidLine, Qt.RoundCap))
         p.drawLine(QPointF(s * 0.5, s * 0.25), QPointF(s * 0.5, s * 0.75))
         p.drawLine(QPointF(s * 0.25, s * 0.5), QPointF(s * 0.75, s * 0.5))
+    elif name == "close":
+        p.setPen(QPen(c, s * 0.13, Qt.SolidLine, Qt.FlatCap))
+        p.drawLine(QPointF(s * 0.2, s * 0.2), QPointF(s * 0.8, s * 0.8))
+        p.drawLine(QPointF(s * 0.8, s * 0.2), QPointF(s * 0.2, s * 0.8))
     elif name == "star":
         p.drawPath(star_path(s / 2, s / 2 + s * 0.03, s * 0.42))
     p.end()

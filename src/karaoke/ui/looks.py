@@ -1,5 +1,5 @@
-"""Il disegno delle grafiche diverse dal juke-box: brani, coda, chi canta, miniature. Il juke-box sta in song_list.py,
-delegates.py e queue_panel.py."""
+"""Il disegno delle grafiche: brani, coda, chi canta, miniature. Coda e microfono del juke-box stanno in delegates.py e
+queue_panel.py."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -34,6 +34,7 @@ class Row:
     art: QPixmap | None = None
     letter: str = ""  # iniziale, solo sul primo brano di ogni lettera
     button: str = ""  # vista semplice: cosa fa il tasto sulla riga
+    note: str = ""  # «senza parole»
 
 
 def initial(title: str) -> str:
@@ -57,6 +58,28 @@ def stage_brush(t: Theme, w: float) -> QBrush:
 
 
 # ------------------------------------------------------------------ brani
+def _juke_strip(p: QPainter, r: QRectF, t: Theme, s: Row) -> None:
+    """Etichetta di carta: il codice, il titolo e sotto l'artista."""
+    r = r.adjusted(4, 4, -4, -4)
+    tab, body = QRectF(r.left(), r.top(), 39, r.height()), r.adjusted(39, 0, 0, 0)
+    p.fillRect(tab, QColor(t.side if s.sel else t.ink))
+    p.fillRect(body, QColor(t.side if s.sel else "#ffffff" if s.hover else t.paper))
+    p.setPen(QColor(t.on_side if s.sel else t.on_cab))
+    p.setFont(fitted(s.code, 17, tab.width() - 6, t))
+    p.drawText(tab, Qt.AlignCenter, s.code)
+    title, artist = body.adjusted(9, 0, -9, -22), body.adjusted(9, 32, -9, 0)
+    p.fillRect(QRectF(body.left(), title.bottom(), body.width(), 2), QColor(t.accent))
+    if s.fav:
+        draw_star(p, title.left() + 8, title.center().y(), 8, QColor(t.accent))
+        title.adjust(20, 0, -20, 0)  # anche a destra: il titolo resta al centro
+    p.setPen(QColor(t.on_side if s.sel else t.ink))
+    p.setFont(fitted(s.title, 15, title.width(), t, low=11))
+    line(p, title, s.title, Qt.AlignHCenter)
+    text = " · ".join(x for x in (s.artist, s.note) if x)
+    p.setFont(fitted(text, 14, artist.width(), t, "text", low=11))
+    line(p, artist, text, Qt.AlignHCenter)
+
+
 def _tape_row(p: QPainter, r: QRectF, t: Theme, s: Row) -> None:
     r = r.adjusted(4, 3, -4, -3)
     p.fillRect(r, QColor("#ffffff" if s.sel or s.hover else t.paper))
@@ -123,7 +146,7 @@ def _simple_row(p: QPainter, r: QRectF, t: Theme, s: Row) -> None:
     line(p, QRectF(x, r.top() + 7, right - x, 28), s.title)
     p.setPen(QColor(t.muted))
     p.setFont(text_font(15, t=t))
-    line(p, QRectF(r.left() + 24, r.top() + 34, right - r.left() - 24, 21), s.artist)
+    line(p, QRectF(r.left() + 24, r.top() + 34, right - r.left() - 24, 21), " · ".join(x for x in (s.artist, s.note) if x))
 
 
 def _tele_row(p: QPainter, r: QRectF, t: Theme, s: Row) -> None:
@@ -221,6 +244,7 @@ def _book_row(p: QPainter, r: QRectF, t: Theme, s: Row) -> None:
 
 ROWS = {  # larghezza minima (0 = tutta la riga), altezza, disegno
     "simple": (0, 62, _simple_row),
+    "juke": (234, 62, _juke_strip),
     "tape": (330, 49, _tape_row),
     "tele": (0, 30, _tele_row),
     "post": (185, 188, _post_tile),

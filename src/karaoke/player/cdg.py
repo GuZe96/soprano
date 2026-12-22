@@ -29,6 +29,7 @@ class CdgDecoder:
         self.pix = np.zeros((HEIGHT, WIDTH), np.uint8)
         self.palette = np.zeros((16, 3), np.uint8)
         self.pos = 0
+        self.changed = True  # c'è qualcosa di nuovo da mostrare: lo rimette a False chi disegna
 
     def render_to(self, t: float) -> np.ndarray:
         """Applica i pacchetti fino al tempo t (secondi). Tornare indietro riparte da zero."""
@@ -47,6 +48,7 @@ class CdgDecoder:
         p = self.data[i * PACKET:(i + 1) * PACKET]
         if p[0] & 0x3F != 9:
             return
+        self.changed = True
         inst, d = p[1] & 0x3F, p[4:20]
         if inst == MEMORY_PRESET:
             self.pix[:] = d[0] & 15

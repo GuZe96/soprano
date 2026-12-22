@@ -77,7 +77,7 @@ Soprano controlla se c'è una versione nuova all'avvio e poi ogni 5 minuti. Se c
 
 Premi **Mostra il QR in TV**. Gli ospiti inquadrano il codice con il telefono mentre sono sullo stesso Wi-Fi del PC, scrivono il nome e scelgono il brano. Sul telefono vedono fra quante canzoni tocca a loro.
 
-Se una canzone non c'è possono cercarla su YouTube e farla scaricare al PC: quando è pronta va in coda a loro nome. Dal telefono si vede a che punto è e si può rinunciare. Ogni telefono può averne 2 in arrivo, in tutto 10, e ogni canzone dura al massimo 15 minuti.
+Se una canzone non c'è possono cercarla su YouTube, scegliere fra la versione karaoke e l'originale, e farla scaricare al PC: quando è pronta va in coda a loro nome. Dal telefono si vede a che punto è e si può rinunciare. Ogni telefono può averne 2 in arrivo, in tutto 10, e ogni canzone dura al massimo 15 minuti.
 
 Gli ospiti non possono cancellare né far partire niente. Con **Spegni** il servizio si ferma. Windows può chiedere di consentire la rete: scegli «reti private».
 

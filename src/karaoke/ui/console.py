@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QShortcut
+from PySide6.QtGui import QAction, QDesktopServices, QShortcut
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
                                QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QListView, QListWidget,
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton, QSizePolicy,
@@ -627,7 +627,6 @@ class Console(QMainWindow):
         self.filters.buttonClicked.connect(lambda _b: self.pages.setCurrentIndex(0))
         self.filters.buttonToggled.connect(lambda _b, on: on and self.refresh_library())
         self.song_list.itemSelectionChanged.connect(self._song_chosen)
-        self.song_list.more_of.connect(self.search_online)
         self.more_act.triggered.connect(lambda: (s := self.selected_song()) and self.search_online(s.artist or s.title))
         self.who.named.connect(self.enqueue_for)
         self.who.online.connect(lambda: self.search_online(self.search.text()))
@@ -949,6 +948,7 @@ class Console(QMainWindow):
         for w in (self.karaoke, self.panel, self.logo, self.mixer, self.song_list):
             w.set_theme(t)
         self.bar_volumes.set_icon_color(t.on_bar)
+        self.search.findChild(QAction).setIcon(icon("close", t.muted))  # la x che svuota la ricerca
         self.pos_slider.set_colors(t.on_bar, "#7d7a74", t.side if t.look == "juke" else t.accent)
         self.list_title.setVisible(t.look == "tele" and not self.settings.simple_view)
         self.refresh_library()  # il Librone ha un altro ordine
@@ -1153,7 +1153,7 @@ class Console(QMainWindow):
         book = themes.get(self.settings.theme).look == "book" and not simple
         if book or simple:  # per titolo, come nei libroni dei locali
             songs.sort(key=lambda s: (initial(s.title), norm(s.title)))
-        elif not self.f_new.isChecked():  # i codici di fila anche sulla stessa etichetta
+        elif not self.f_new.isChecked():  # i codici di fila, artista per artista
             songs.sort(key=lambda s: (artist_key(s.artist), s.code))
         by_code = self.library.by_code(code_number(self.search.text()) or 0)
         if by_code:  # degli altri restano quelli in cui è scritto proprio così (gli U2), non «Nena - 99…» per il codice A9
@@ -1169,7 +1169,6 @@ class Console(QMainWindow):
             self.song_list.addItem(it)
             if selected and s.id == selected.id:
                 self.song_list.setCurrentItem(it)
-        self.song_list.arrange([s.artist for s in songs])
         self.song_list.set_hint(tr("Nessun brano trovato") if self.library.count() else
                                 tr("Qui ci saranno i tuoi brani.\nScrivi un titolo in alto e premi Invio, o trascina qui i file."))
         if stay is not None:  # stesso elenco con qualche novità: resta fermo dov'era

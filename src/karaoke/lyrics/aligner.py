@@ -6,7 +6,6 @@ Il modello (licenza CC-BY-NC-4.0, uso non commerciale) non è nel programma: si 
 """
 from __future__ import annotations
 
-import os
 import subprocess
 from pathlib import Path
 from statistics import median
@@ -61,7 +60,8 @@ class Aligner:
         import onnxruntime as ort
         step(tr("Sincronizzo il testo parola per parola…"))
         opts = ort.SessionOptions()
-        opts.intra_op_num_threads = max(1, min(4, (os.cpu_count() or 2) // 2))  # la musica deve continuare senza scatti
+        opts.intra_op_num_threads = 1  # 53 s a brano invece di 30, ma un core invece di quattro: gira mentre si usa il programma
+        opts.enable_cpu_mem_arena = False  # 850 MB invece di 1300
         session = ort.InferenceSession(str(path), opts, providers=["CPUExecutionProvider"])
 
         def run(x: np.ndarray) -> np.ndarray:

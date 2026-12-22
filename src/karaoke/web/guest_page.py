@@ -42,6 +42,7 @@ background:none;color:inherit;text-align:left;font:600 16px/1.25 Archivo,Arial,s
 .bar{height:10px;background:#d9d5c9;margin:10px 0}.bar div{height:10px;background:#c8141b}
 .foot{position:fixed;left:0;right:0;bottom:0;background:#a9161c}.foot div{max-width:520px;margin:auto;padding:10px 20px 20px}
 .foot button{width:100%;min-height:56px;background:#fbfaf3;color:#141414;font-size:20px}
+.kinds{display:flex;gap:8px}.kinds button{flex:1}.kinds [aria-pressed=true]{background:#8fd8ea;color:#141414}
 .wide{width:100%;margin-top:10px}p{margin:10px 0}
 #msg{position:fixed;left:0;right:0;bottom:0;padding:22px 20px;background:#8fd8ea;color:#141414;font-weight:800;text-align:center;z-index:2}
 </style></head><body><div class="wrap">
@@ -80,8 +81,13 @@ async function search(){const q=$('q').value.trim();try{const r=await api('/api/
 $('online').onclick=async()=>{const q=$('q').value.trim(),l=$('found');l.textContent='';add(l,'p','',%%Cerco…%%);$('online').hidden=true;
  try{const r=await api('/api/online?q='+encodeURIComponent(q));if(q!==$('q').value.trim())return;l.textContent='';
   if(!r.found.length)add(l,'p','',%%Nessun risultato.%%);
-  else add(l,'p','',%%Scegli la versione: il PC la scarica e ti mette in coda. Solo canzoni che hai il diritto di scaricare.%%);
-  for(const v of r.found)card(l,v)}catch(e){l.textContent='';$('online').hidden=false;say(e.message)}};
+  else{add(l,'p','',%%Scegli la versione: il PC la scarica e ti mette in coda. Solo canzoni che hai il diritto di scaricare.%%);versions(l,r.found)}
+  }catch(e){l.textContent='';$('online').hidden=false;say(e.message)}};
+function versions(l,found){const w=add(l,'div','kinds'),cards=add(l,'div');
+ const pick=i=>{[...w.children].forEach((b,n)=>b.setAttribute('aria-pressed',String(n===i)));cards.textContent='';
+  const some=found.filter(v=>v.karaoke===!i);for(const v of some)card(cards,v);if(!some.length)add(cards,'p','',%%Nessun risultato.%%)};
+ [%%Versione karaoke%%,%%Originale%%].forEach((name,i)=>add(w,'button','',name).onclick=()=>pick(i));
+ pick(found.some(v=>v.karaoke)?0:1)}
 function card(l,v){const c=add(l,'div','card'),h=add(c,'button','head');h.setAttribute('aria-expanded','false');
  if(v.thumb){const i=add(h,'img');i.alt='';i.loading='lazy';i.src=v.thumb}
  const t=add(h,'span','',v.video);add(t,'small','',(v.karaoke?%%Versione karaoke%%:%%Originale%%)+' · '+v.length+' · '+v.channel);

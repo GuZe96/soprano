@@ -163,7 +163,9 @@ class KaraokeWindow(QWidget):
     def tick(self) -> None:
         if self.kind is MediaKind.CDG and self.cdg is not None:
             self.cdg.render_to(self.player.position() - self.delay_ms / 1000.0)
-            self.cdg_view.set_frame(self.cdg.frame_rgb())
+            if self.cdg.changed:
+                self.cdg.changed = False
+                self.cdg_view.set_frame(self.cdg.frame_rgb())
             return
         if self.kind is MediaKind.VIDEO:
             show = bool(self.cursor.lyrics) and self.isVisible()

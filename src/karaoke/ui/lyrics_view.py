@@ -27,6 +27,7 @@ CASES = {"normale": "Come nel testo", "maiuscolo": "TUTTO MAIUSCOLO", "minuscolo
 M = 52  # margine del foglio
 READY = 3.0  # negli ultimi secondi dell'assolo torna il testo grande e il microfono si avvicina
 SLIDE = 0.18  # quanto ci mette una riga a salire al posto di quella finita (s)
+STILL = 30  # dopo tanti quadri uguali (in pausa) non si ridisegna più: righe e microfono sono già arrivati al loro posto
 VIDEO_COUNT = 5  # sopra un video il conto alla rovescia parte da qui
 
 
@@ -53,6 +54,7 @@ class LyricsView(QWidget):
         self.overlay = overlay  # sopra un video: sfondo trasparente, solo le due righe
         self._state: CursorState = EMPTY
         self._pos = self._dur = 0.0
+        self._still = 0  # quante volte di fila non è cambiato niente
         self._message = ""
         self._singer = self._next = ""
         self.song: Label | None = None
@@ -75,8 +77,10 @@ class LyricsView(QWidget):
     def set_state(self, state: CursorState, pos: float = 0.0, dur: float = 0.0) -> None:
         if state.main is not self._state.main and self._moves():
             self._was = (self._state.main, time.monotonic())
+        self._still = self._still + 1 if (state, pos, dur) == (self._state, self._pos, self._dur) else 0
         self._state, self._pos, self._dur = state, pos, dur
-        self.update()
+        if self._still < STILL:
+            self.update()
 
     def _moves(self) -> bool:
         """Con le animazioni spente in Windows le righe cambiano di colpo."""

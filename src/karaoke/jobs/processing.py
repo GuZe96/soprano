@@ -5,9 +5,11 @@ Un lavoro alla volta. Funziona a passi e ogni errore è un messaggio leggibile: 
 """
 from __future__ import annotations
 
+import ctypes
 import re
 import shutil
 import threading
+from ctypes import wintypes
 
 from PySide6.QtCore import QObject, Signal
 
@@ -80,6 +82,7 @@ class ProcessingManager(QObject):
                 self._thread.start()
 
     def _loop(self) -> None:
+        ctypes.windll.kernel32.SetThreadPriority(wintypes.HANDLE(-2), -2)  # questo thread, priorità minima: prima musica e finestre
         while True:
             with self._lock:
                 if not self._queue or self._stop:

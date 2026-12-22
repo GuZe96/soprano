@@ -278,6 +278,17 @@ Chi usa il programma ha trovato la finestra principale troppo confusa. L'utente 
   «Metti in coda». A destra la canzone di adesso e la coda. Il muto dei microfoni compare solo se è acceso. Mixer dietro «Microfoni», in alto.
 - Si sceglie in Impostazioni > Aspetto > Finestra principale. Vale con tutte le grafiche; di fabbrica resta quella completa.
 
+## Versione 1.6.1: etichette a una canzone, programma più leggero (22 dicembre 2026)
+
+- **Etichette del juke-box**: una canzone per etichetta, su richiesta dell'utente. Via «un'altra di…?» e la geometria a due metà: ora le disegna
+  `looks._juke_strip` come le altre grafiche. «Altre canzoni di questo artista…» resta nel menu del brano.
+- **La x della ricerca** finiva in basso perché prendeva altezza e margini degli altri `QToolButton`.
+- **Telefono**: i risultati di YouTube si dividono con due tasti, «Versione karaoke» e «Originale».
+- **Pesantezza**: dopo l'aggiornamento la 1.6.0 ha risincronizzato da sola 7 brani dalle 18:00 alle 18:03. Misurato su «Love shot»: 30 s con 3,4 core e
+  1,3 GB. Con un thread solo, a priorità minima e senza arena di memoria: 54 s, 1 core, 860 MB, testo identico. Numpy (OpenBLAS) riservava altri 500 MB
+  all'avvio: programma fermo da 600 a 100 MB. CD+G e canzone in pausa si ridisegnavano 21 volte al secondo anche senza novità: ora no.
+  Provato e scartato: ridisegnare solo la fascia del testo sopra i video (nessun guadagno).
+
 ## Ripartire da un clone (PC nuovo)
 
 ```powershell
